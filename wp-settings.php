@@ -697,6 +697,11 @@ $GLOBALS['wp_widget_factory'] = new WP_Widget_Factory();
  */
 $GLOBALS['wp_roles'] = new WP_Roles();
 
+// Boot WordPress AGY Core Modernization Kernel (PHP 8.3+ upgrades).
+if ( PHP_VERSION_ID >= 80300 && is_readable( ABSPATH . WPINC . '/agy/bootstrap.php' ) ) {
+	require_once ABSPATH . WPINC . '/agy/bootstrap.php';
+}
+
 /**
  * Fires before the theme is loaded.
  *
