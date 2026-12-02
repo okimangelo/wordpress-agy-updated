@@ -1,0 +1,5 @@
+
+# Local Docker config & debug logs
+wp-config.php
+wp-content/debug.log
+wp-content/cache/

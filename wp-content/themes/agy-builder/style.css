@@ -1,0 +1,518 @@
+/*
+Theme Name: AGY Builder
+Theme URI: https://github.com/okimangelo/wordpress-agy-updated
+Author: WordPress AGY
+Description: Elementor-inspired visual drag-and-drop page builder theme engineered for WordPress 7.1.5 + AGY Core. Zero frontend builder JS bloat, container-query responsive widgets, global design tokens, and light/dark mode.
+Version: 1.0.0
+Requires at least: 7.0
+Requires PHP: 8.3
+License: GPL-2.0-or-later
+Text Domain: agy-builder
+*/
+
+:root {
+  color-scheme: light dark;
+  --agy-primary: #4f46e5;
+  --agy-accent: #0ea5e9;
+  --agy-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --agy-radius: 12px;
+  --agy-container: 1140px;
+
+  --agy-bg: light-dark(#ffffff, #0b1120);
+  --agy-surface: light-dark(#ffffff, #111827);
+  --agy-subtle: light-dark(#f8fafc, #0f172a);
+  --agy-text: light-dark(#0f172a, #f1f5f9);
+  --agy-muted: light-dark(#475569, #94a3b8);
+  --agy-border: light-dark(#e2e8f0, #1e293b);
+  --agy-shadow: light-dark(0 10px 30px rgba(15, 23, 42, 0.07), 0 10px 30px rgba(0, 0, 0, 0.4));
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--agy-font);
+  background: var(--agy-bg);
+  color: var(--agy-text);
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Header & Footer */
+.agy-site-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: color-mix(in srgb, var(--agy-bg) 86%, transparent);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--agy-border);
+}
+
+.agy-site-header-inner,
+.agy-site-footer-inner {
+  max-width: var(--agy-container);
+  margin: 0 auto;
+  padding: 14px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.agy-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 800;
+  font-size: 1.05rem;
+  color: var(--agy-text);
+  text-decoration: none;
+  letter-spacing: -0.02em;
+}
+
+.agy-brand-dot {
+  color: var(--agy-primary);
+}
+
+.agy-site-nav {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.agy-site-nav a {
+  color: var(--agy-muted);
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 500;
+  transition: color 0.15s ease;
+}
+
+.agy-site-nav a:hover {
+  color: var(--agy-text);
+}
+
+.agy-site-nav .agy-nav-cta {
+  background: var(--agy-primary);
+  color: #ffffff;
+  padding: 8px 14px;
+  border-radius: calc(var(--agy-radius) * 0.75);
+  font-weight: 600;
+}
+
+.agy-site-nav .agy-nav-cta:hover {
+  color: #ffffff;
+  filter: brightness(1.08);
+}
+
+.agy-site-footer {
+  border-top: 1px solid var(--agy-border);
+  color: var(--agy-muted);
+  font-size: 0.88rem;
+  text-align: center;
+}
+
+.agy-site-footer-inner {
+  justify-content: center;
+}
+
+/* Sections & Columns */
+.agy-section {
+  padding: var(--agy-sec-pad, 64px 24px);
+}
+
+.agy-bg-surface {
+  background: var(--agy-bg);
+}
+
+.agy-bg-subtle {
+  background: var(--agy-subtle);
+}
+
+.agy-bg-gradient {
+  background:
+    radial-gradient(circle at 15% 15%, color-mix(in srgb, var(--agy-primary) 18%, transparent), transparent 48%),
+    radial-gradient(circle at 85% 20%, color-mix(in srgb, var(--agy-accent) 16%, transparent), transparent 45%),
+    var(--agy-bg);
+}
+
+.agy-bg-dark {
+  color-scheme: dark;
+  background: #0b1120;
+  color: #f8fafc;
+}
+
+.agy-section-inner {
+  max-width: var(--agy-sec-max, var(--agy-container));
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: var(--agy-grid-cols, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+@media (max-width: 780px) {
+  .agy-section-inner {
+    grid-template-columns: 1fr;
+  }
+}
+
+.agy-column {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+/* Alignment utilities */
+.agy-align-left { text-align: left; }
+.agy-align-center { text-align: center; }
+.agy-align-right { text-align: right; }
+
+/* Widgets */
+.agy-heading {
+  margin: 0;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+  font-weight: 800;
+}
+
+h1.agy-heading { font-size: clamp(2rem, 4vw, 3.25rem); }
+h2.agy-heading { font-size: clamp(1.5rem, 3vw, 2.25rem); }
+h3.agy-heading { font-size: 1.35rem; }
+
+.agy-text p {
+  margin: 0;
+  color: var(--agy-muted);
+  font-size: 1.03rem;
+}
+
+/* Hero */
+.agy-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  max-width: 820px;
+}
+
+.agy-hero.agy-align-center {
+  margin: 0 auto;
+  align-items: center;
+}
+
+.agy-hero.agy-align-right {
+  margin-left: auto;
+  align-items: flex-end;
+}
+
+.agy-badge {
+  display: inline-block;
+  padding: 6px 14px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--agy-primary);
+  background: color-mix(in srgb, var(--agy-primary) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--agy-primary) 26%, transparent);
+}
+
+.agy-hero-title {
+  margin: 0;
+  font-size: clamp(2.1rem, 4.5vw, 3.5rem);
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  font-weight: 900;
+}
+
+.agy-hero-sub {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--agy-muted);
+  max-width: 660px;
+}
+
+.agy-hero-actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+/* Buttons */
+.agy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px 22px;
+  border-radius: var(--agy-radius);
+  font-weight: 600;
+  font-size: 0.96rem;
+  text-decoration: none;
+  cursor: pointer;
+  border: 1.5px solid transparent;
+  transition: transform 0.12s ease, filter 0.15s ease, background 0.15s ease;
+}
+
+.agy-btn:hover {
+  transform: translateY(-1px);
+}
+
+.agy-btn-solid {
+  background: var(--agy-primary);
+  color: #ffffff;
+}
+
+.agy-btn-solid:hover {
+  filter: brightness(1.08);
+}
+
+.agy-btn-outline {
+  background: transparent;
+  color: var(--agy-text);
+  border-color: var(--agy-border);
+}
+
+.agy-btn-outline:hover {
+  border-color: var(--agy-primary);
+  color: var(--agy-primary);
+}
+
+.agy-btn-ghost {
+  background: color-mix(in srgb, var(--agy-primary) 10%, transparent);
+  color: var(--agy-primary);
+}
+
+/* Size-Aware Feature Grid (@container) */
+.agy-feature-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+
+@container (min-width: 560px) {
+  .agy-feature-grid {
+    grid-template-columns: repeat(min(2, var(--agy-cards-cols, 3)), 1fr);
+  }
+}
+
+@container (min-width: 840px) {
+  .agy-feature-grid {
+    grid-template-columns: repeat(var(--agy-cards-cols, 3), 1fr);
+  }
+}
+
+.agy-feature-card {
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius);
+  padding: 26px;
+  box-shadow: var(--agy-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agy-feature-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  font-size: 1.35rem;
+  background: color-mix(in srgb, var(--agy-primary) 12%, transparent);
+}
+
+.agy-feature-card h3 {
+  margin: 4px 0 0;
+  font-size: 1.12rem;
+}
+
+.agy-feature-card p {
+  margin: 0;
+  color: var(--agy-muted);
+  font-size: 0.94rem;
+}
+
+/* Size-Aware Pricing Table */
+.agy-pricing-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 22px;
+}
+
+@container (min-width: 720px) {
+  .agy-pricing-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+
+.agy-pricing-card {
+  position: relative;
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius);
+  padding: 28px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  box-shadow: var(--agy-shadow);
+}
+
+.agy-pricing-card.is-featured {
+  border: 2px solid var(--agy-primary);
+}
+
+.agy-plan-tag {
+  position: absolute;
+  top: -12px;
+  right: 18px;
+  background: var(--agy-primary);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.agy-pricing-card h3 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+
+.agy-plan-price strong {
+  font-size: 2.3rem;
+  font-weight: 900;
+}
+
+.agy-plan-price span {
+  color: var(--agy-muted);
+  margin-left: 4px;
+}
+
+.agy-plan-features {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--agy-muted);
+  font-size: 0.93rem;
+  flex: 1;
+}
+
+/* Accordion */
+.agy-accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.agy-acc-item {
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius);
+  padding: 14px 18px;
+}
+
+.agy-acc-item summary {
+  cursor: pointer;
+  font-weight: 700;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.agy-acc-item summary::after {
+  content: '+';
+  font-size: 1.2rem;
+  color: var(--agy-primary);
+}
+
+.agy-acc-item[open] summary::after {
+  content: '−';
+}
+
+.agy-acc-body p {
+  margin: 12px 0 0;
+  color: var(--agy-muted);
+  font-size: 0.95rem;
+}
+
+/* Testimonial */
+.agy-testimonial {
+  margin: 0;
+  padding: 28px;
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius);
+  box-shadow: var(--agy-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.agy-stars {
+  color: #f59e0b;
+  letter-spacing: 2px;
+  font-size: 1.1rem;
+}
+
+.agy-testimonial p {
+  margin: 0;
+  font-size: 1.08rem;
+  font-style: italic;
+}
+
+.agy-testimonial footer {
+  display: flex;
+  flex-direction: column;
+  font-size: 0.9rem;
+}
+
+.agy-testimonial footer span {
+  color: var(--agy-muted);
+}
+
+/* Image & Spacer */
+.agy-image {
+  margin: 0;
+}
+
+.agy-image img {
+  display: block;
+  width: 100%;
+  border-radius: var(--agy-radius);
+  object-fit: cover;
+}
+
+.agy-image figcaption {
+  margin-top: 8px;
+  font-size: 0.85rem;
+  color: var(--agy-muted);
+  text-align: center;
+}
+
+.agy-spacer {
+  display: flex;
+  align-items: center;
+}
+
+.agy-divider {
+  width: 100%;
+  border: 0;
+  border-top: 1px solid var(--agy-border);
+}

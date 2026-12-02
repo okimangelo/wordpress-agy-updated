@@ -1,0 +1,40 @@
+services:
+  db:
+    image: mariadb:11.4
+    container_name: wordpress-agy-db
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: wordpress_agy
+      MARIADB_USER: wp_agy
+      MARIADB_PASSWORD: wp_agy_local_password
+      MARIADB_ROOT_PASSWORD: wp_agy_root_password
+    volumes:
+      - wp_agy_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wordpress-agy-web
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8088:80"
+    environment:
+      WORDPRESS_DB_HOST: db:3306
+      WORDPRESS_DB_NAME: wordpress_agy
+      WORDPRESS_DB_USER: wp_agy
+      WORDPRESS_DB_PASSWORD: wp_agy_local_password
+      WP_AGY_SANDBOX_MODE: audit
+    volumes:
+      - .:/var/www/html
+
+volumes:
+  wp_agy_db_data:

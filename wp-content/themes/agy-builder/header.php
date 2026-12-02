@@ -1,0 +1,41 @@
+<?php
+declare(strict_types=1);
+use AgyBuilder\RestController;
+$globals     = RestController::loadGlobals();
+$colorScheme = (string) ($globals['colorScheme'] ?? 'light dark');
+?><!doctype html>
+<html <?php language_attributes(); ?>>
+<head>
+  <meta charset="<?php bloginfo('charset'); ?>" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="<?php echo esc_attr($colorScheme); ?>" />
+  <script>
+    try {
+      var saved = localStorage.getItem('agy-color-scheme');
+      if (saved) document.querySelector('meta[name="color-scheme"]').content = saved;
+    } catch (e) {}
+  </script>
+  <?php wp_head(); ?>
+</head>
+<body <?php body_class(agy_builder_is_editor_mode() ? 'agy-builder-active' : ''); ?>>
+<?php wp_body_open(); ?>
+<?php if (!agy_builder_is_editor_mode()) : ?>
+<header class="agy-site-header" id="top">
+  <div class="agy-site-header-inner">
+    <a class="agy-brand" href="<?php echo esc_url(home_url('/')); ?>">
+      <span class="agy-brand-dot" aria-hidden="true">✦</span>
+      <span><?php bloginfo('name'); ?></span>
+    </a>
+    <nav class="agy-site-nav" aria-label="Primary">
+      <a href="<?php echo esc_url(home_url('/')); ?>">Home</a>
+      <a href="<?php echo esc_url(rest_url('agy/v1/health')); ?>">AGY Health</a>
+      <a href="<?php echo esc_url(rest_url('agy/v1/openapi.json')); ?>">OpenAPI</a>
+      <?php if (current_user_can('edit_pages')) : ?>
+        <a class="agy-nav-cta" href="<?php echo esc_url(add_query_arg('agy_builder', '1')); ?>">✦ Visual Builder</a>
+      <?php else : ?>
+        <a class="agy-nav-cta" href="<?php echo esc_url(wp_login_url(add_query_arg('agy_builder', '1'))); ?>">Sign In to Build</a>
+      <?php endif; ?>
+    </nav>
+  </div>
+</header>
+<?php endif; ?>
