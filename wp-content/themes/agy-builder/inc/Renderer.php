@@ -86,9 +86,28 @@ final class Renderer
      */
     private static function renderWidget(array $widget): string
     {
-        $id   = esc_attr((string) ($widget['id'] ?? 'w'));
-        $type = (string) ($widget['type'] ?? 'text');
-        $s    = is_array($widget['settings'] ?? null) ? $widget['settings'] : [];
+        $id    = esc_attr((string) ($widget['id'] ?? 'w'));
+        $type  = (string) ($widget['type'] ?? 'text');
+        $s     = is_array($widget['settings'] ?? null) ? $widget['settings'] : [];
+        $style = is_array($widget['style'] ?? null) ? $widget['style'] : [];
+
+        $inlineParts = [];
+        if (!empty($style['bgColor'])) {
+            $inlineParts[] = 'background:' . esc_attr((string) $style['bgColor']);
+        }
+        if (!empty($style['textColor'])) {
+            $inlineParts[] = 'color:' . esc_attr((string) $style['textColor']);
+        }
+        if (!empty($style['padding'])) {
+            $inlineParts[] = 'padding:' . esc_attr((string) $style['padding']);
+        }
+        if (isset($style['borderRadius']) && $style['borderRadius'] !== '') {
+            $inlineParts[] = 'border-radius:' . (int) $style['borderRadius'] . 'px';
+        }
+        $inlineAttr = $inlineParts !== [] ? ' style="' . implode(';', $inlineParts) . ';"' : '';
+        $animClass  = !empty($style['animation']) && in_array($style['animation'], ['fade-up', 'zoom-in', 'slide-left'], true)
+            ? ' agy-anim-' . esc_attr((string) $style['animation'])
+            : '';
 
         $inner = match ($type) {
             'heading'        => self::widgetHeading($s),
@@ -101,10 +120,22 @@ final class Renderer
             'accordion'      => self::widgetAccordion($s),
             'testimonial'    => self::widgetTestimonial($s),
             'spacer-divider' => self::widgetSpacerDivider($s),
+            'stats-counter'  => self::widgetStatsCounter($s),
+            'cta-banner'     => self::widgetCtaBanner($s),
+            'video-embed'    => self::widgetVideoEmbed($s),
+            'contact-form'   => self::widgetContactForm($s, $id),
+            'tabs'           => self::widgetTabs($s, $id),
             default          => self::widgetText($s),
         };
 
-        return sprintf('<div class="agy-widget agy-widget-%s" data-agy-widget="%s">%s</div>', esc_attr($type), $id, $inner);
+        return sprintf(
+            '<div class="agy-widget agy-widget-%s%s" data-agy-widget="%s"%s>%s</div>',
+            esc_attr($type),
+            $animClass,
+            $id,
+            $inlineAttr,
+            $inner
+        );
     }
 
     /** @param array<string, mixed> $s */
@@ -307,5 +338,127 @@ final class Renderer
             $height,
             $divider ? '<hr class="agy-divider" />' : ''
         );
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetStatsCounter(array $s): string
+    {
+        $items = is_array($s['items'] ?? null) ? $s['items'] : [];
+        $out   = '<div class="agy-stats-grid">';
+        foreach ($items as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $out .= '<div class="agy-stat-card">';
+            $out .= sprintf('<strong class="agy-stat-value">%s</strong>', esc_html((string) ($item['value'] ?? '0')));
+            $out .= sprintf('<span class="agy-stat-label">%s</span>', esc_html((string) ($item['label'] ?? 'Metric')));
+            $out .= '</div>';
+        }
+        $out .= '</div>';
+        return $out;
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetCtaBanner(array $s): string
+    {
+        $title    = esc_html((string) ($s['title'] ?? 'Ready to get started?'));
+        $subtitle = esc_html((string) ($s['subtitle'] ?? ''));
+        $ctaLabel = esc_html((string) ($s['ctaLabel'] ?? 'Get Started'));
+        $ctaUrl   = esc_url((string) ($s['ctaUrl'] ?? '#'));
+
+        return sprintf(
+            '<div class="agy-cta-banner"><div class="agy-cta-copy"><h2>%s</h2>%s</div><a class="agy-btn agy-btn-solid" href="%s">%s</a></div>',
+            $title,
+            $subtitle !== '' ? '<p>' . $subtitle . '</p>' : '',
+            $ctaUrl,
+            $ctaLabel
+        );
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetVideoEmbed(array $s): string
+    {
+        $rawUrl = trim((string) ($s['url'] ?? ''));
+        $title  = esc_attr((string) ($s['title'] ?? 'Embedded Video'));
+
+        if (preg_match('/(?:youtube\.com\/watch\?v=|youtu\.be\/)([A-Za-z0-9_-]{6,})/', $rawUrl, $m)) {
+            $embedUrl = 'https://www.youtube-nocookie.com/embed/' . $m[1];
+            return sprintf(
+                '<div class="agy-video-wrap"><iframe src="%s" title="%s" loading="lazy" allowfullscreen></iframe></div>',
+                esc_url($embedUrl),
+                $title
+            );
+        }
+
+        if ($rawUrl !== '' && str_ends_with(strtolower($rawUrl), '.mp4')) {
+            return sprintf(
+                '<div class="agy-video-wrap"><video controls preload="metadata" src="%s"></video></div>',
+                esc_url($rawUrl)
+            );
+        }
+
+        return '<div class="agy-video-wrap agy-video-placeholder"><span>▶ Add a YouTube or MP4 video URL in the Inspector</span></div>';
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetContactForm(array $s, string $widgetId): string
+    {
+        $title       = esc_html((string) ($s['title'] ?? 'Send us a message'));
+        $submitLabel = esc_html((string) ($s['submitLabel'] ?? 'Send Message'));
+        $endpoint    = esc_url(function_exists('rest_url') ? rest_url(RestController::NAMESPACE . '/form-submit') : '/wp-json/agy-builder/v1/form-submit');
+
+        return sprintf(
+            '<form class="agy-contact-form" data-agy-form="%1$s" action="%2$s" method="post">' .
+            '<h3>%3$s</h3>' .
+            '<input type="hidden" name="form_id" value="%1$s" />' .
+            '<input type="text" name="website_hp" value="" tabindex="-1" autocomplete="off" style="display:none;" aria-hidden="true" />' .
+            '<div class="agy-form-row"><label>Name<input type="text" name="name" required placeholder="Your name" /></label>' .
+            '<label>Email<input type="email" name="email" required placeholder="you@example.com" /></label></div>' .
+            '<label>Message<textarea name="message" rows="4" required placeholder="How can we help?"></textarea></label>' .
+            '<button type="submit" class="agy-btn agy-btn-solid">%4$s</button>' .
+            '<p class="agy-form-status" role="status" aria-live="polite"></p>' .
+            '</form>',
+            esc_attr($widgetId),
+            $endpoint,
+            $title,
+            $submitLabel
+        );
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetTabs(array $s, string $widgetId): string
+    {
+        $items = is_array($s['items'] ?? null) ? $s['items'] : [];
+        if ($items === []) {
+            return '';
+        }
+
+        $out = sprintf('<div class="agy-tabs-widget" data-agy-tabs="%s">', esc_attr($widgetId));
+        $out .= '<div class="agy-tabs-list" role="tablist">';
+        foreach ($items as $i => $item) {
+            $active = $i === 0 ? ' is-active' : '';
+            $sel    = $i === 0 ? 'true' : 'false';
+            $out   .= sprintf(
+                '<button type="button" role="tab" class="agy-tabs-trigger%s" aria-selected="%s" data-tab-idx="%d">%s</button>',
+                $active,
+                $sel,
+                $i,
+                esc_html((string) ($item['label'] ?? 'Tab'))
+            );
+        }
+        $out .= '</div>';
+
+        foreach ($items as $i => $item) {
+            $hidden = $i === 0 ? '' : ' hidden';
+            $out   .= sprintf(
+                '<div class="agy-tabs-panel" role="tabpanel" data-panel-idx="%d"%s><p>%s</p></div>',
+                $i,
+                $hidden,
+                nl2br(esc_html((string) ($item['content'] ?? '')))
+            );
+        }
+        $out .= '</div>';
+
+        return $out;
     }
 }

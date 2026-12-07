@@ -21,12 +21,19 @@
     { type: 'accordion', label: 'FAQ Accordion', icon: '▾', defaults: { items: [{ question: 'How does it work?', answer: 'Click any element to customize it live.' }, { question: 'Is it responsive?', answer: 'Yes, test Desktop, Tablet, and Mobile right in the top bar.' }] } },
     { type: 'testimonial', label: 'Testimonial', icon: '❝', defaults: { quote: 'This visual builder transformed our publishing speed.', author: 'Alex Rivera', role: 'Creative Director', rating: 5 } },
     { type: 'spacer-divider', label: 'Spacer / Divider', icon: '—', defaults: { height: 32, showDivider: true } },
+    { type: 'stats-counter', label: 'Stats Counter', icon: '📊', defaults: { items: [{ value: '99.9%', label: 'Uptime SLA' }, { value: '<40ms', label: 'Edge TTFB' }, { value: '50k+', label: 'Active Sites' }] } },
+    { type: 'cta-banner', label: 'CTA Banner', icon: '📣', defaults: { title: 'Ready to launch faster?', subtitle: 'Ship clean, high-converting WordPress pages in minutes.', ctaLabel: 'Start Building', ctaUrl: '#' } },
+    { type: 'video-embed', label: 'Video Embed', icon: '▶', defaults: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Product Walkthrough' } },
+    { type: 'contact-form', label: 'Contact Form', icon: '✉', defaults: { title: 'Send us a message', submitLabel: 'Send Message' } },
+    { type: 'tabs', label: 'Tabs Panel', icon: '🗂', defaults: { items: [{ label: 'Overview', content: 'Fast server-rendered HTML with zero runtime bloat.' }, { label: 'Security', content: 'Ed25519 package signing and plugin capability sandboxing.' }, { label: 'AI & GEO', content: 'Native MCP bridge, OpenAPI 3.1, and /llms.txt.' }] } },
   ];
 
   const state = {
     layout: structuredClone(boot.layout || { version: 1, sections: [] }),
     globals: structuredClone(boot.globals || {}),
+    templates: structuredClone(boot.templates || []),
     activeTab: 'widgets', // widgets | inspector | navigator
+    inspectorSubTab: 'content', // content | style
     viewport: 'desktop',  // desktop | tablet | mobile
     selected: null,       // { kind: 'section'|'widget', sectionId, columnId?, widgetId? }
     history: [],
@@ -161,6 +168,16 @@
       }
       case 'spacer-divider':
         return `<div class="agy-spacer" style="height:${Number(s.height || 32)}px;">${s.showDivider ? '<hr class="agy-divider" />' : ''}</div>`;
+      case 'stats-counter':
+        return `<div class="agy-stats-grid">${(s.items || []).map((it) => `<div class="agy-stat-card"><strong class="agy-stat-value">${escapeHtml(it.value)}</strong><span class="agy-stat-label">${escapeHtml(it.label)}</span></div>`).join('')}</div>`;
+      case 'cta-banner':
+        return `<div class="agy-cta-banner"><div class="agy-cta-copy"><h2>${escapeHtml(s.title || '')}</h2>${s.subtitle ? `<p>${escapeHtml(s.subtitle)}</p>` : ''}</div><a class="agy-btn agy-btn-solid" href="#" onclick="return false">${escapeHtml(s.ctaLabel || 'Get Started')}</a></div>`;
+      case 'video-embed':
+        return `<div class="agy-video-wrap agy-video-placeholder"><span>▶ Video: ${escapeHtml(s.title || s.url || 'Set URL in Inspector')}</span></div>`;
+      case 'contact-form':
+        return `<div class="agy-contact-form"><h3>${escapeHtml(s.title || 'Contact Form')}</h3><div class="agy-form-row"><label>Name<input disabled placeholder="Your name" /></label><label>Email<input disabled placeholder="you@example.com" /></label></div><label>Message<textarea disabled rows="2" placeholder="How can we help?"></textarea></label><button type="button" class="agy-btn agy-btn-solid" disabled>${escapeHtml(s.submitLabel || 'Send Message')}</button></div>`;
+      case 'tabs':
+        return `<div class="agy-tabs-widget"><div class="agy-tabs-list">${(s.items || []).map((it, i) => `<button type="button" class="agy-tabs-trigger${i === 0 ? ' is-active' : ''}">${escapeHtml(it.label)}</button>`).join('')}</div><div class="agy-tabs-panel"><p>${escapeHtml((s.items?.[0]?.content) || '')}</p></div></div>`;
       default:
         return `<div class="agy-text"><p>Widget: ${escapeHtml(w.type)}</p></div>`;
     }
@@ -427,26 +444,55 @@
       return;
     }
 
-    // Widget Inspector
+    // Widget Inspector (Content | Style sub-tabs)
     const w = node.widget;
-    const fields = Object.entries(w.settings || {})
-      .map(([key, val]) => {
-        if (typeof val === 'boolean') {
-          return `<div class="agy-field"><label><input type="checkbox" data-w-key="${key}" ${val ? 'checked' : ''} /> ${escapeHtml(key)}</label></div>`;
-        }
-        if (typeof val === 'object') {
-          return `<div class="agy-field"><label>${escapeHtml(key)} (JSON)</label><textarea data-w-json="${key}">${escapeHtml(JSON.stringify(val, null, 2))}</textarea></div>`;
-        }
-        if (String(val).length > 70 || key === 'text' || key === 'subtitle' || key === 'quote') {
-          return `<div class="agy-field"><label>${escapeHtml(key)}</label><textarea data-w-key="${key}">${escapeHtml(val)}</textarea></div>`;
-        }
-        return `<div class="agy-field"><label>${escapeHtml(key)}</label><input data-w-key="${key}" value="${escapeHtml(val)}" /></div>`;
-      })
-      .join('');
+    w.style = w.style || {};
+
+    const subTabsHtml = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+        <button class="agy-tool-btn ${state.inspectorSubTab === 'content' ? 'is-active' : ''}" data-subtab="content">Content</button>
+        <button class="agy-tool-btn ${state.inspectorSubTab === 'style' ? 'is-active' : ''}" data-subtab="style">Style &amp; Motion</button>
+      </div>
+    `;
+
+    let bodyFields = '';
+    if (state.inspectorSubTab === 'style') {
+      const st = w.style;
+      bodyFields = `
+        <div class="agy-field"><label>Background Color (CSS / Hex)</label><input data-w-style="bgColor" placeholder="e.g. #eef2ff or transparent" value="${escapeHtml(st.bgColor || '')}" /></div>
+        <div class="agy-field"><label>Text Color (CSS / Hex)</label><input data-w-style="textColor" placeholder="e.g. #0f172a" value="${escapeHtml(st.textColor || '')}" /></div>
+        <div class="agy-field"><label>Padding</label><input data-w-style="padding" placeholder="e.g. 16px 20px" value="${escapeHtml(st.padding || '')}" /></div>
+        <div class="agy-field"><label>Border Radius (px)</label><input type="number" min="0" max="48" data-w-style="borderRadius" value="${escapeHtml(st.borderRadius ?? '')}" /></div>
+        <div class="agy-field"><label>Entrance Animation</label>
+          <select data-w-style="animation">
+            <option value="" ${!st.animation ? 'selected' : ''}>None</option>
+            <option value="fade-up" ${st.animation === 'fade-up' ? 'selected' : ''}>Fade Up</option>
+            <option value="zoom-in" ${st.animation === 'zoom-in' ? 'selected' : ''}>Zoom In</option>
+            <option value="slide-left" ${st.animation === 'slide-left' ? 'selected' : ''}>Slide Left</option>
+          </select>
+        </div>
+      `;
+    } else {
+      bodyFields = Object.entries(w.settings || {})
+        .map(([key, val]) => {
+          if (typeof val === 'boolean') {
+            return `<div class="agy-field"><label><input type="checkbox" data-w-key="${key}" ${val ? 'checked' : ''} /> ${escapeHtml(key)}</label></div>`;
+          }
+          if (typeof val === 'object') {
+            return `<div class="agy-field"><label>${escapeHtml(key)} (JSON)</label><textarea data-w-json="${key}">${escapeHtml(JSON.stringify(val, null, 2))}</textarea></div>`;
+          }
+          if (String(val).length > 70 || key === 'text' || key === 'subtitle' || key === 'quote') {
+            return `<div class="agy-field"><label>${escapeHtml(key)}</label><textarea data-w-key="${key}">${escapeHtml(val)}</textarea></div>`;
+          }
+          return `<div class="agy-field"><label>${escapeHtml(key)}</label><input data-w-key="${key}" value="${escapeHtml(val)}" /></div>`;
+        })
+        .join('');
+    }
 
     sidebarBodyEl.innerHTML = `
       <div style="font-size:0.78rem;color:#818cf8;font-weight:800;text-transform:uppercase;">Widget: ${escapeHtml(w.type)}</div>
-      ${fields}
+      ${subTabsHtml}
+      ${bodyFields}
       <div class="agy-inspector-actions">
         <button class="agy-tool-btn" data-w-act="up">↑ Move Up</button>
         <button class="agy-tool-btn" data-w-act="down">↓ Move Down</button>
@@ -454,6 +500,20 @@
         <button class="agy-tool-btn" data-w-act="del" style="color:#fca5a5;">Delete</button>
       </div>
     `;
+
+    sidebarBodyEl.querySelectorAll('[data-subtab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.inspectorSubTab = btn.dataset.subtab;
+        renderSidebarBody();
+      });
+    });
+
+    sidebarBodyEl.querySelectorAll('[data-w-style]').forEach((el) => {
+      el.addEventListener('input', (e) => {
+        w.style[el.dataset.wStyle] = e.target.value;
+        renderCanvas();
+      });
+    });
 
     sidebarBodyEl.querySelectorAll('[data-w-key]').forEach((el) => {
       const evt = el.type === 'checkbox' ? 'change' : 'input';
@@ -513,7 +573,15 @@
             const widgetsHtml = col.widgets
               .map((w) => {
                 const wSel = state.selected?.widgetId === w.id ? 'is-selected' : '';
-                return `<div class="agy-widget agy-widget-${escapeHtml(w.type)} ${wSel}" data-sec="${sec.id}" data-col="${col.id}" data-widget="${w.id}">${renderWidgetHtml(w)}</div>`;
+                const st = w.style || {};
+                const styleRules = [
+                  st.bgColor ? `background:${escapeHtml(st.bgColor)}` : '',
+                  st.textColor ? `color:${escapeHtml(st.textColor)}` : '',
+                  st.padding ? `padding:${escapeHtml(st.padding)}` : '',
+                  st.borderRadius !== undefined && st.borderRadius !== '' ? `border-radius:${Number(st.borderRadius)}px` : '',
+                ].filter(Boolean).join(';');
+                const animCls = st.animation ? `agy-anim-${escapeHtml(st.animation)}` : '';
+                return `<div class="agy-widget agy-widget-${escapeHtml(w.type)} ${animCls} ${wSel}" data-sec="${sec.id}" data-col="${col.id}" data-widget="${w.id}" ${styleRules ? `style="${styleRules}"` : ''}>${renderWidgetHtml(w)}</div>`;
               })
               .join('');
             return `<div class="agy-column" data-drop-sec="${sec.id}" data-drop-col="${col.id}">${widgetsHtml || '<div style="padding:24px;border:1px dashed var(--agy-border);border-radius:8px;text-align:center;color:var(--agy-muted);font-size:0.85rem;">Drop a widget here</div>'}</div>`;
@@ -582,11 +650,15 @@
   function openTemplatesModal() {
     tplModal.innerHTML = `
       <div class="agy-modal-header">
-        <h2 id="agy-tpl-title">Template Library & JSON Export/Import</h2>
+        <h2 id="agy-tpl-title">Template Library &amp; Reusable Layouts</h2>
         <button class="agy-tool-btn" id="agy-tpl-close">✕ Close</button>
       </div>
+      <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <input id="agy-save-tpl-name" placeholder="Save current page as reusable template…" style="flex:1;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:8px;padding:8px 10px;" />
+        <button class="agy-tool-btn is-primary" id="agy-save-tpl-btn">Save Template</button>
+      </div>
       <div class="agy-template-grid">
-        ${(boot.templates || []).map((t) => `<div class="agy-template-card"><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.description)}</p><button class="agy-tool-btn is-active" data-load-tpl="${escapeHtml(t.id)}">Apply Template</button></div>`).join('')}
+        ${state.templates.map((t) => `<div class="agy-template-card"><span style="font-size:0.7rem;color:#818cf8;font-weight:700;">${escapeHtml(t.category || 'Starter')}</span><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.description)}</p><button class="agy-tool-btn is-active" data-load-tpl="${escapeHtml(t.id)}">Apply Template</button></div>`).join('')}
       </div>
       <div class="agy-field">
         <label>Layout JSON (Export / Paste to Import)</label>
@@ -597,9 +669,27 @@
       </div>
     `;
     tplModal.querySelector('#agy-tpl-close').addEventListener('click', () => tplModal.close());
+    tplModal.querySelector('#agy-save-tpl-btn').addEventListener('click', async () => {
+      const name = tplModal.querySelector('#agy-save-tpl-name').value.trim();
+      if (!name) return toast('Enter a template name first');
+      try {
+        const res = await fetch(`${boot.restUrl}/templates`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': boot.nonce },
+          body: JSON.stringify({ name, layout: state.layout }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        state.templates.push(data.template);
+        toast(`Saved template "${name}"`);
+        openTemplatesModal();
+      } catch (err) {
+        toast(`Save template failed: ${err.message}`);
+      }
+    });
     tplModal.querySelectorAll('[data-load-tpl]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const tpl = (boot.templates || []).find((t) => t.id === btn.dataset.loadTpl);
+        const tpl = state.templates.find((t) => t.id === btn.dataset.loadTpl);
         if (!tpl) return;
         pushHistory();
         state.layout = structuredClone(tpl.layout);
@@ -630,7 +720,7 @@
     const g = state.globals;
     glbModal.innerHTML = `
       <div class="agy-modal-header">
-        <h2 id="agy-glb-title">Global Design System & Color Scheme</h2>
+        <h2 id="agy-glb-title">Theme Builder &amp; Global Design System</h2>
         <button class="agy-tool-btn" id="agy-glb-close">✕ Close</button>
       </div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -638,6 +728,9 @@
         <div class="agy-field"><label>Accent Color</label><input type="color" id="glb-accent" value="${escapeHtml(g.accentColor || '#0ea5e9')}" /></div>
         <div class="agy-field"><label>Border Radius (px)</label><input type="number" id="glb-radius" min="0" max="32" value="${Number(g.borderRadius ?? 12)}" /></div>
         <div class="agy-field"><label>Container Max Width (px)</label><input type="number" id="glb-container" min="760" max="1600" value="${Number(g.containerMax ?? 1140)}" /></div>
+        <div class="agy-field"><label>Header Brand Name</label><input id="glb-brand" placeholder="Default: Site Title" value="${escapeHtml(g.brandName || '')}" /></div>
+        <div class="agy-field"><label>Header CTA Button Label</label><input id="glb-cta" value="${escapeHtml(g.headerCtaLabel || '✦ Visual Builder')}" /></div>
+        <div class="agy-field" style="grid-column:1 / -1;"><label>Footer Text</label><input id="glb-footer" value="${escapeHtml(g.footerText || 'Powered by WordPress 7.1.5 + AGY Builder')}" /></div>
         <div class="agy-field" style="grid-column:1 / -1;"><label>Color Scheme (System / Light / Dark)</label>
           <select id="glb-scheme">
             <option value="light dark" ${g.colorScheme === 'light dark' ? 'selected' : ''}>System (Follow OS)</option>
@@ -645,9 +738,10 @@
             <option value="dark" ${g.colorScheme === 'dark' ? 'selected' : ''}>Dark</option>
           </select>
         </div>
+        <div class="agy-field" style="grid-column:1 / -1;"><label>Global Custom CSS</label><textarea id="glb-css" style="font-family:monospace;font-size:0.8rem;" placeholder=".agy-hero-title { letter-spacing: -0.04em; }">${escapeHtml(g.customCss || '')}</textarea></div>
       </div>
       <div style="margin-top:16px;display:flex;justify-content:flex-end;gap:8px;">
-        <button class="agy-tool-btn is-primary" id="agy-glb-save">Save Global Styles</button>
+        <button class="agy-tool-btn is-primary" id="agy-glb-save">Save Theme Styles</button>
       </div>
     `;
     glbModal.querySelector('#agy-glb-close').addEventListener('click', () => glbModal.close());
@@ -656,7 +750,11 @@
       state.globals.accentColor = glbModal.querySelector('#glb-accent').value;
       state.globals.borderRadius = Number(glbModal.querySelector('#glb-radius').value);
       state.globals.containerMax = Number(glbModal.querySelector('#glb-container').value);
+      state.globals.brandName = glbModal.querySelector('#glb-brand').value;
+      state.globals.headerCtaLabel = glbModal.querySelector('#glb-cta').value;
+      state.globals.footerText = glbModal.querySelector('#glb-footer').value;
       state.globals.colorScheme = glbModal.querySelector('#glb-scheme').value;
+      state.globals.customCss = glbModal.querySelector('#glb-css').value;
       await saveGlobals();
       glbModal.close();
     });

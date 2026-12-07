@@ -24,14 +24,14 @@ $colorScheme = (string) ($globals['colorScheme'] ?? 'light dark');
   <div class="agy-site-header-inner">
     <a class="agy-brand" href="<?php echo esc_url(home_url('/')); ?>">
       <span class="agy-brand-dot" aria-hidden="true">✦</span>
-      <span><?php bloginfo('name'); ?></span>
+      <span><?php echo esc_html(!empty($globals['brandName']) ? (string) $globals['brandName'] : (string) get_bloginfo('name')); ?></span>
     </a>
     <nav class="agy-site-nav" aria-label="Primary">
       <a href="<?php echo esc_url(home_url('/')); ?>">Home</a>
       <a href="<?php echo esc_url(rest_url('agy/v1/health')); ?>">AGY Health</a>
-      <a href="<?php echo esc_url(rest_url('agy/v1/openapi.json')); ?>">OpenAPI</a>
+      <a href="<?php echo esc_url(home_url('/llms.txt')); ?>">llms.txt</a>
       <?php if (current_user_can('edit_pages')) : ?>
-        <a class="agy-nav-cta" href="<?php echo esc_url(add_query_arg('agy_builder', '1')); ?>">✦ Visual Builder</a>
+        <a class="agy-nav-cta" href="<?php echo esc_url(add_query_arg('agy_builder', '1')); ?>"><?php echo esc_html((string) ($globals['headerCtaLabel'] ?: '✦ Visual Builder')); ?></a>
       <?php else : ?>
         <a class="agy-nav-cta" href="<?php echo esc_url(wp_login_url(add_query_arg('agy_builder', '1'))); ?>">Sign In to Build</a>
       <?php endif; ?>

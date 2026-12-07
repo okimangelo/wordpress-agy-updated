@@ -27,6 +27,7 @@ use WordPress\Agy\Data\SqlSchemaCompiler;
 use WordPress\Agy\Hooks\TypedHookRegistry;
 use WordPress\Agy\Multilingual\LocaleRouter;
 use WordPress\Agy\Multilingual\TranslationGraph;
+use WordPress\Agy\AdminDashboard;
 use WordPress\Agy\RestApi;
 use WordPress\Agy\Security\PackageSigner;
 use WordPress\Agy\Security\SandboxGuard;
@@ -114,6 +115,7 @@ if (!function_exists('wp_agy')) {
         });
 
         $container->singleton(RestApi::class, static fn (ServiceContainer $c): RestApi => new RestApi($c));
+        $container->singleton(AdminDashboard::class, static fn (ServiceContainer $c): AdminDashboard => new AdminDashboard($c));
 
         return $container;
     }
@@ -121,6 +123,10 @@ if (!function_exists('wp_agy')) {
 
 // Wire into WordPress core hooks when running inside a WordPress request.
 if (function_exists('add_action')) {
+    /** @var AdminDashboard $adminDashboard */
+    $adminDashboard = wp_agy()->get(AdminDashboard::class);
+    $adminDashboard->register();
+
     \add_action(
         'rest_api_init',
         static function (): void {
@@ -128,6 +134,93 @@ if (function_exists('add_action')) {
             $rest = wp_agy()->get(RestApi::class);
             $rest->registerRoutes();
         }
+    );
+
+    // Live /llms.txt & Accept: text/markdown GEO content negotiation (Upgrade 8).
+    \add_action(
+        'template_redirect',
+        static function (): void {
+            /** @var GeoContentNegotiator $geo */
+            $geo = wp_agy()->get(GeoContentNegotiator::class);
+            $reqPath = (string) parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
+
+            if ($reqPath === '/llms.txt') {
+                $entries = [];
+                if (function_exists('get_posts')) {
+                    $posts = \get_posts([
+                        'post_type'      => ['page', 'post'],
+                        'post_status'    => 'publish',
+                        'posts_per_page' => 25,
+                    ]);
+                    foreach ($posts as $p) {
+                        $rawSummary = trim(\wp_strip_all_tags((string) ($p->post_excerpt ?: \wp_trim_words((string) $p->post_content, 18))));
+                        $entries[]  = [
+                            'title'   => html_entity_decode((string) \get_the_title($p), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                            'url'     => (string) \get_permalink($p),
+                            'summary' => html_entity_decode($rawSummary, ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                        ];
+                    }
+                }
+                if (function_exists('status_header')) {
+                    \status_header(200);
+                }
+                if (!headers_sent()) {
+                    http_response_code(200);
+                    header('Content-Type: text/plain; charset=UTF-8');
+                    header('X-Agy-Geo: llms-txt');
+                }
+                echo $geo->renderLlmsTxt(
+                    (string) \get_bloginfo('name'),
+                    (string) (\get_bloginfo('description') ?: 'WordPress AGY site'),
+                    $entries
+                );
+                exit;
+            }
+
+            $accept = (string) ($_SERVER['HTTP_ACCEPT'] ?? '');
+            if ($geo->wantsMarkdown($accept) && function_exists('is_singular') && (\is_singular() || \is_front_page())) {
+                $post = \get_post();
+                if ($post instanceof \WP_Post) {
+                    if (!headers_sent()) {
+                        header('Content-Type: text/markdown; charset=UTF-8');
+                        header('Vary: Accept');
+                        header('X-Agy-Geo: markdown');
+                    }
+                    echo $geo->renderPostAsMarkdown([
+                        'title'        => (string) \get_the_title($post),
+                        'url'          => (string) \get_permalink($post),
+                        'published_at' => (string) \get_the_date('c', $post),
+                        'author'       => (string) \get_the_author_meta('display_name', (int) $post->post_author),
+                        'html'         => (string) $post->post_content,
+                    ]);
+                    exit;
+                }
+            }
+        },
+        1
+    );
+
+    // Emit structured JSON-LD @graph on public pages (Upgrade 8).
+    \add_action(
+        'wp_head',
+        static function (): void {
+            if (\is_admin()) {
+                return;
+            }
+            /** @var GeoContentNegotiator $geo */
+            $geo   = wp_agy()->get(GeoContentNegotiator::class);
+            $post  = \get_post();
+            $graph = $geo->buildJsonLdGraph([
+                'title'        => $post instanceof \WP_Post ? (string) \get_the_title($post) : (string) \get_bloginfo('name'),
+                'url'          => $post instanceof \WP_Post ? (string) \get_permalink($post) : (string) \home_url('/'),
+                'published_at' => $post instanceof \WP_Post ? (string) \get_the_date('c', $post) : gmdate('c'),
+                'author'       => $post instanceof \WP_Post ? (string) \get_the_author_meta('display_name', (int) $post->post_author) : (string) \get_bloginfo('name'),
+                'site_name'    => (string) \get_bloginfo('name'),
+                'site_url'     => (string) \home_url('/'),
+            ]);
+            echo '<script type="application/ld+json">' . \wp_json_encode($graph, JSON_UNESCAPED_SLASHES) . "</script>\n";
+        },
+        5
     );
 
     // Automatic surrogate-tag cache invalidation on post/term mutations (Upgrade 5).

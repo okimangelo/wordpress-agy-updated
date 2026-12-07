@@ -48,7 +48,7 @@ add_action('wp_enqueue_scripts', static function (): void {
     $ver = wp_get_theme()->get('Version') ?: '1.0.0';
     wp_enqueue_style('agy-builder-style', get_stylesheet_uri(), [], $ver);
 
-    // Inject Global Design System CSS custom properties.
+    // Inject Global Design System CSS custom properties + Theme Builder Custom CSS.
     $g   = RestController::loadGlobals();
     $css = sprintf(
         ':root{--agy-primary:%s;--agy-accent:%s;--agy-font:%s;--agy-radius:%dpx;--agy-container:%dpx;}',
@@ -58,13 +58,17 @@ add_action('wp_enqueue_scripts', static function (): void {
         (int) $g['borderRadius'],
         (int) $g['containerMax']
     );
+    if (!empty($g['customCss'])) {
+        $css .= "\n" . (string) $g['customCss'];
+    }
     wp_add_inline_style('agy-builder-style', $css);
 
     if (agy_builder_is_editor_mode()) {
         wp_enqueue_style('agy-builder-editor', get_template_directory_uri() . '/assets/css/builder-ui.css', ['agy-builder-style'], $ver);
         wp_enqueue_script('agy-builder-app', get_template_directory_uri() . '/assets/js/builder-app.js', [], $ver, true);
 
-        $postId = agy_builder_current_post_id();
+        $postId        = agy_builder_current_post_id();
+        $userTemplates = (array) get_option(RestController::USER_TEMPLATES_OPT, []);
         wp_localize_script('agy-builder-app', 'AGY_BUILDER_BOOT', [
             'postId'    => $postId,
             'postTitle' => get_the_title($postId) ?: get_bloginfo('name'),
@@ -73,8 +77,10 @@ add_action('wp_enqueue_scripts', static function (): void {
             'exitUrl'   => esc_url_raw(remove_query_arg('agy_builder')),
             'layout'    => RestController::loadLayoutForPost($postId),
             'globals'   => $g,
-            'templates' => Templates::all(),
+            'templates' => array_merge(Templates::all(), array_values($userTemplates)),
         ]);
+    } else {
+        wp_enqueue_script('agy-builder-frontend', get_template_directory_uri() . '/assets/js/frontend-widgets.js', [], $ver, true);
     }
 });
 
