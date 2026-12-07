@@ -5,8 +5,22 @@ declare(strict_types=1);
 /**
  * WordPress AGY Upgrade Developer Tool — Legacy Content to AGY Builder Layout Converter.
  *
- * Converts Elementor (_elementor_data JSON), WPBakery ([vc_*]), Divi ([et_pb_*]),
- * Gutenberg blocks, and Classic HTML into clean AGY Builder JSON (_agy_builder_layout).
+ * Converts:
+ *  - Beaver Builder (_fl_builder_data PHP-serialized or array), including:
+ *      * Core Beaver Builder modules (heading, rich-text, button, photo, callout, cta, accordion, tabs,
+ *        testimonials, pricing-table, numbers, video, contact-form, separator, html, etc.)
+ *      * UABB — Ultimate Addons for Beaver Builder (uabb-heading, info-box, info-list, uabb-button,
+ *        dual-button, uabb-call-to-action, uabb-numbers, uabb-advanced-accordion, uabb-faq, adv-tabs,
+ *        adv-testimonials, uabb-price-box, uabb-contact-form, uabb-video, uabb-photo, uabb-separator,
+ *        spacer-gap, flip-box, ihover, uabb-hero, etc.)
+ *      * PowerPack for Beaver Builder (pp-heading, pp-fancy-heading, pp-infobox, pp-infolist,
+ *        pp-smart-button, pp-dual-button, pp-cta, pp-announcement-bar, pp-advanced-accordion, pp-faq,
+ *        pp-advanced-tabs, pp-testimonials, pp-pricing-table, pp-counter, pp-contact-form, pp-video,
+ *        pp-image, pp-spacer, pp-divider, pp-flipbox, etc.)
+ *      * Custom child-theme Beaver Builder modules (generic content-preserving fallback)
+ *  - Elementor (_elementor_data JSON)
+ *  - WPBakery ([vc_*]) and Divi ([et_pb_*]) shortcodes
+ *  - Gutenberg blocks and Classic HTML
  *
  * Usage:
  *   php tools/upgrade/migrate-content-to-builder.php --self-test
@@ -18,41 +32,699 @@ final class LegacyContentConverter
 {
     private int $seq = 0;
 
+    /** @var list<string> */
+    private array $detectedAddons = [];
+
+    /** @var list<string> */
+    private array $fallbackModules = [];
+
     /**
-     * Convert a legacy WordPress post (with optional _elementor_data JSON) into AGY Builder layout JSON.
+     * Convert a legacy WordPress post (with optional _fl_builder_data or _elementor_data)
+     * into clean AGY Builder layout JSON (_agy_builder_layout).
      *
-     * @return array{version: int, source_format: string, sections: list<array<string, mixed>>}
+     * @param mixed $beaverBuilderData Serialized string or array of Beaver Builder nodes from _fl_builder_data.
+     * @return array{
+     *     version: int,
+     *     source_format: string,
+     *     sections: list<array<string, mixed>>,
+     *     conversion_meta: array{addons: list<string>, fallback_modules: list<string>}
+     * }
      */
-    public function convert(string $postTitle, string $postContent, ?string $elementorJson = null): array
-    {
+    public function convert(
+        string $postTitle,
+        string $postContent,
+        ?string $elementorJson = null,
+        mixed $beaverBuilderData = null,
+    ): array {
+        $this->detectedAddons  = [];
+        $this->fallbackModules = [];
+
+        // 1. Beaver Builder + UABB + PowerPack (_fl_builder_data)
+        $flNodes = $this->normalizeBeaverData($beaverBuilderData);
+        if ($flNodes !== []) {
+            $sections = $this->convertBeaverBuilderTree($flNodes);
+            if ($sections !== []) {
+                $addons = array_values(array_unique($this->detectedAddons));
+                sort($addons);
+                $fmt = 'beaver_builder' . ($addons !== [] ? '+' . implode('+', $addons) : '');
+                return [
+                    'version'         => 1,
+                    'source_format'   => $fmt,
+                    'sections'        => $sections,
+                    'conversion_meta' => [
+                        'addons'           => $addons,
+                        'fallback_modules' => array_values(array_unique($this->fallbackModules)),
+                    ],
+                ];
+            }
+        }
+
+        // 2. Elementor (_elementor_data JSON)
         if (is_string($elementorJson) && trim($elementorJson) !== '') {
             $decoded = json_decode($elementorJson, true);
             if (is_array($decoded) && $decoded !== []) {
                 $sections = $this->convertElementorTree($decoded);
                 if ($sections !== []) {
                     return [
-                        'version'       => 1,
-                        'source_format' => 'elementor',
-                        'sections'      => $sections,
+                        'version'         => 1,
+                        'source_format'   => 'elementor',
+                        'sections'        => $sections,
+                        'conversion_meta' => ['addons' => [], 'fallback_modules' => []],
                     ];
                 }
             }
         }
 
-        if (preg_match('/\[(?:vc_row|et_pb_section)\b/i', $postContent)) {
+        // 3. WPBakery / Divi / Beaver Shortcodes
+        if (preg_match('/\[(?:vc_row|et_pb_section|fl_builder_insert_layout)\b/i', $postContent)) {
             $sections = $this->convertLegacyShortcodes($postTitle, $postContent);
+            $fmt      = str_contains($postContent, '[vc_')
+                ? 'wpbakery'
+                : (str_contains($postContent, '[et_pb_') ? 'divi' : 'beaver_shortcode');
             return [
-                'version'       => 1,
-                'source_format' => str_contains($postContent, '[vc_') ? 'wpbakery' : 'divi',
-                'sections'      => $sections,
+                'version'         => 1,
+                'source_format'   => $fmt,
+                'sections'        => $sections,
+                'conversion_meta' => ['addons' => [], 'fallback_modules' => []],
             ];
         }
 
+        // 4. Gutenberg / Classic HTML
         return [
-            'version'       => 1,
-            'source_format' => str_contains($postContent, '<!-- wp:') ? 'gutenberg' : 'classic_html',
-            'sections'      => $this->convertHtmlToSections($postTitle, $postContent),
+            'version'         => 1,
+            'source_format'   => str_contains($postContent, '<!-- wp:') ? 'gutenberg' : 'classic_html',
+            'sections'        => $this->convertHtmlToSections($postTitle, $postContent),
+            'conversion_meta' => ['addons' => [], 'fallback_modules' => []],
         ];
+    }
+
+    /**
+     * Safely decode PHP-serialized or JSON-encoded _fl_builder_data into a normalized associative array.
+     *
+     * @return array<string, array<string, mixed>>
+     */
+    private function normalizeBeaverData(mixed $raw): array
+    {
+        if (is_string($raw)) {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                return [];
+            }
+            if (str_starts_with($trimmed, '{') || str_starts_with($trimmed, '[')) {
+                $decoded = json_decode($trimmed, true);
+                $raw     = is_array($decoded) ? $decoded : [];
+            } else {
+                // Safe unserialize: only allow stdClass (how Beaver Builder stores node objects).
+                $unserialized = @unserialize($trimmed, ['allowed_classes' => [\stdClass::class]]);
+                $raw          = is_array($unserialized) ? $unserialized : [];
+            }
+        }
+
+        if (!is_array($raw) || $raw === []) {
+            return [];
+        }
+
+        $nodes = [];
+        foreach ($raw as $key => $node) {
+            $arr = $this->deepToArray($node);
+            if (!is_array($arr) || empty($arr['type'])) {
+                continue;
+            }
+            $nodeId          = (string) ($arr['node'] ?? $key);
+            $arr['node']     = $nodeId;
+            $arr['parent']   = isset($arr['parent']) && $arr['parent'] !== '' ? (string) $arr['parent'] : null;
+            $arr['position'] = (int) ($arr['position'] ?? 0);
+            $arr['settings'] = is_array($arr['settings'] ?? null) ? $arr['settings'] : [];
+            $nodes[$nodeId]  = $arr;
+        }
+
+        return $nodes;
+    }
+
+    /**
+     * Convert a Beaver Builder node graph (row -> column-group -> column -> module)
+     * into AGY Builder sections/columns/widgets.
+     *
+     * @param array<string, array<string, mixed>> $nodes
+     * @return list<array<string, mixed>>
+     */
+    private function convertBeaverBuilderTree(array $nodes): array
+    {
+        /** @var array<string, list<array<string, mixed>>> $childrenByParent */
+        $childrenByParent = [];
+        $rows             = [];
+
+        foreach ($nodes as $node) {
+            if ($node['type'] === 'row') {
+                $rows[] = $node;
+            } elseif ($node['parent'] !== null) {
+                $childrenByParent[$node['parent']][] = $node;
+            }
+        }
+
+        $sortByPos = static fn (array $a, array $b): int => ((int) $a['position']) <=> ((int) $b['position']);
+        usort($rows, $sortByPos);
+        foreach ($childrenByParent as &$list) {
+            usort($list, $sortByPos);
+        }
+        unset($list);
+
+        $sections = [];
+
+        foreach ($rows as $rowIndex => $row) {
+            $rowSettings  = $row['settings'];
+            $columnGroups = array_values(array_filter(
+                $childrenByParent[$row['node']] ?? [],
+                static fn (array $n): bool => $n['type'] === 'column-group'
+            ));
+
+            foreach ($columnGroups as $cgIdx => $group) {
+                $colNodes = array_values(array_filter(
+                    $childrenByParent[$group['node']] ?? [],
+                    static fn (array $n): bool => $n['type'] === 'column'
+                ));
+
+                $columns = [];
+                $colCount = max(1, count($colNodes));
+
+                foreach ($colNodes as $colNode) {
+                    $colSettings = $colNode['settings'];
+                    $rawSize     = isset($colSettings['size']) && is_numeric($colSettings['size'])
+                        ? (int) round((float) $colSettings['size'])
+                        : (int) floor(100 / $colCount);
+                    $width = max(15, min(100, $rawSize));
+
+                    $widgets = $this->collectBeaverColumnWidgets($colNode['node'], $childrenByParent);
+                    if ($widgets !== []) {
+                        $columns[] = [
+                            'id'      => $this->uid('col'),
+                            'width'   => $width,
+                            'widgets' => $widgets,
+                        ];
+                    }
+                }
+
+                if ($columns === []) {
+                    continue;
+                }
+
+                $sections[] = [
+                    'id'       => $this->uid('sec'),
+                    'label'    => $this->deriveBeaverRowLabel($rowSettings, $rowIndex + 1, $cgIdx),
+                    'settings' => $this->mapBeaverRowSettings($rowSettings, count($sections)),
+                    'columns'  => $columns,
+                ];
+            }
+        }
+
+        return $sections;
+    }
+
+    /**
+     * Collect modules inside a Beaver Builder column, including nested column-groups.
+     *
+     * @param array<string, list<array<string, mixed>>> $childrenByParent
+     * @return list<array<string, mixed>>
+     */
+    private function collectBeaverColumnWidgets(string $columnId, array $childrenByParent): array
+    {
+        $widgets = [];
+        foreach ($childrenByParent[$columnId] ?? [] as $child) {
+            if ($child['type'] === 'module') {
+                $mapped = $this->mapBeaverModule($child['settings']);
+                array_push($widgets, ...$mapped);
+            } elseif ($child['type'] === 'column-group') {
+                // Nested column-group inside a column: flatten its child columns' modules in order.
+                foreach ($childrenByParent[$child['node']] ?? [] as $nestedCol) {
+                    if ($nestedCol['type'] === 'column') {
+                        array_push($widgets, ...$this->collectBeaverColumnWidgets($nestedCol['node'], $childrenByParent));
+                    }
+                }
+            }
+        }
+        return $widgets;
+    }
+
+    /**
+     * Map any Core Beaver Builder, UABB, PowerPack, or custom Beaver module into 1+ AGY Builder widgets.
+     *
+     * @param array<string, mixed> $s Module settings array (contains 'type' slug).
+     * @return list<array<string, mixed>>
+     */
+    private function mapBeaverModule(array $s): array
+    {
+        $slug = strtolower(trim((string) ($s['type'] ?? '')));
+
+        // Track addon provenance for auditability
+        if (str_starts_with($slug, 'uabb-') || in_array($slug, ['info-box', 'info-list', 'dual-button', 'adv-tabs', 'adv-testimonials', 'spacer-gap', 'image-icon', 'flip-box', 'ihover'], true)) {
+            $this->detectedAddons[] = 'uabb';
+        } elseif (str_starts_with($slug, 'pp-')) {
+            $this->detectedAddons[] = 'powerpack';
+        }
+
+        $style = $this->extractBeaverModuleStyle($s);
+
+        // --- Headings (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['heading', 'uabb-heading', 'pp-heading', 'pp-fancy-heading'], true)) {
+            $title = $this->cleanText((string) ($s['heading'] ?? $s['heading_title'] ?? $s['title'] ?? 'Heading'));
+            $tag   = strtolower((string) ($s['tag'] ?? $s['heading_tag'] ?? 'h2'));
+            $align = $this->normalizeAlign((string) ($s['alignment'] ?? $s['heading_alignment'] ?? $s['align'] ?? 'left'));
+            $color = $this->normalizeHex((string) ($s['color'] ?? $s['heading_color'] ?? ''));
+
+            $out = [[
+                'id'       => $this->uid('w'),
+                'type'     => 'heading',
+                'settings' => [
+                    'text'  => $title,
+                    'tag'   => in_array($tag, ['h1', 'h2', 'h3', 'h4'], true) ? $tag : 'h2',
+                    'align' => $align,
+                    'color' => $color,
+                ],
+                'style'    => $style,
+            ]];
+
+            $sub = $this->cleanText((string) ($s['description'] ?? $s['desc'] ?? $s['heading_sub_title'] ?? ''));
+            if ($sub !== '') {
+                $out[] = [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'text',
+                    'settings' => ['text' => $sub, 'align' => $align],
+                ];
+            }
+            return $out;
+        }
+
+        // --- Rich Text & HTML (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['rich-text', 'html', 'uabb-raw-html', 'pp-highlight-box'], true)) {
+            $raw = (string) ($s['text'] ?? $s['html'] ?? $s['box_content'] ?? '');
+            $txt = $this->cleanText($raw);
+            if ($txt === '') {
+                return [];
+            }
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'text',
+                'settings' => ['text' => $txt, 'align' => $this->normalizeAlign((string) ($s['align'] ?? 'left'))],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Buttons & Dual Buttons (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['button', 'button-group', 'uabb-button', 'dual-button', 'pp-smart-button', 'pp-dual-button'], true)) {
+            $out = [];
+            if ($slug === 'dual-button' || $slug === 'pp-dual-button') {
+                $b1Label = $this->cleanText((string) ($s['button_one_title'] ?? $s['button_1_title'] ?? 'Primary Action'));
+                $b1Url   = (string) ($s['button_one_link'] ?? $s['button_1_link'] ?? '#');
+                $b2Label = $this->cleanText((string) ($s['button_two_title'] ?? $s['button_2_title'] ?? ''));
+                $b2Url   = (string) ($s['button_two_link'] ?? $s['button_2_link'] ?? '#');
+                $out[]   = [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'button',
+                    'settings' => ['label' => $b1Label, 'url' => $b1Url, 'style' => 'solid', 'align' => 'center'],
+                    'style'    => $style,
+                ];
+                if ($b2Label !== '') {
+                    $out[] = [
+                        'id'       => $this->uid('w'),
+                        'type'     => 'button',
+                        'settings' => ['label' => $b2Label, 'url' => $b2Url, 'style' => 'outline', 'align' => 'center'],
+                    ];
+                }
+                return $out;
+            }
+
+            if ($slug === 'button-group' && is_array($s['items'] ?? null)) {
+                foreach ($s['items'] as $btn) {
+                    if (!is_array($btn)) {
+                        continue;
+                    }
+                    $out[] = [
+                        'id'       => $this->uid('w'),
+                        'type'     => 'button',
+                        'settings' => [
+                            'label' => $this->cleanText((string) ($btn['text'] ?? 'Learn More')),
+                            'url'   => (string) ($btn['link'] ?? '#'),
+                            'style' => 'solid',
+                            'align' => $this->normalizeAlign((string) ($s['align'] ?? 'left')),
+                        ],
+                    ];
+                }
+                return $out;
+            }
+
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'button',
+                'settings' => [
+                    'label' => $this->cleanText((string) ($s['text'] ?? 'Click Here')),
+                    'url'   => (string) ($s['link'] ?? '#'),
+                    'style' => ($s['style'] ?? '') === 'transparent' ? 'outline' : 'solid',
+                    'align' => $this->normalizeAlign((string) ($s['align'] ?? 'left')),
+                ],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Images & Photos (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['photo', 'uabb-photo', 'pp-image', 'image-icon'], true)) {
+            $url = (string) ($s['photo_src'] ?? $s['photo_url'] ?? $s['url'] ?? '');
+            if ($url === '') {
+                return [];
+            }
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'image',
+                'settings' => [
+                    'url'     => $url,
+                    'alt'     => $this->cleanText((string) ($s['caption'] ?? $s['alt'] ?? 'Migrated image')),
+                    'caption' => $this->cleanText((string) ($s['caption'] ?? '')),
+                ],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Callouts, Info Boxes, Info Lists & Flip Boxes (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['callout', 'info-box', 'info-list', 'pp-infobox', 'pp-infolist', 'flip-box', 'pp-flipbox', 'ihover'], true)) {
+            $items = [];
+            $list  = $s['add_list_item'] ?? $s['list_items'] ?? null;
+            if (is_array($list) && $list !== []) {
+                foreach ($list as $it) {
+                    if (!is_array($it)) {
+                        continue;
+                    }
+                    $items[] = [
+                        'icon'  => '✦',
+                        'title' => $this->cleanText((string) ($it['list_item_title'] ?? $it['title'] ?? 'Feature')),
+                        'text'  => $this->cleanText((string) ($it['list_item_description'] ?? $it['description'] ?? $it['text'] ?? '')),
+                    ];
+                }
+            } else {
+                $items[] = [
+                    'icon'  => '✦',
+                    'title' => $this->cleanText((string) ($s['title'] ?? $s['front_title'] ?? 'Highlight')),
+                    'text'  => $this->cleanText((string) ($s['text'] ?? $s['description'] ?? $s['front_description'] ?? $s['back_description'] ?? '')),
+                ];
+            }
+
+            $out = [[
+                'id'       => $this->uid('w'),
+                'type'     => 'feature-grid',
+                'settings' => [
+                    'columns' => min(3, max(1, count($items))),
+                    'items'   => $items,
+                ],
+                'style'    => $style,
+            ]];
+
+            $ctaText = $this->cleanText((string) ($s['cta_text'] ?? $s['read_more_text'] ?? ''));
+            $ctaLink = (string) ($s['link'] ?? '');
+            if ($ctaText !== '' && $ctaLink !== '') {
+                $out[] = [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'button',
+                    'settings' => ['label' => $ctaText, 'url' => $ctaLink, 'style' => 'outline', 'align' => 'left'],
+                ];
+            }
+            return $out;
+        }
+
+        // --- CTA Banners & Heroes (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['cta', 'uabb-call-to-action', 'pp-cta', 'pp-announcement-bar', 'uabb-hero'], true)) {
+            if ($slug === 'uabb-hero') {
+                return [[
+                    'id'       => $this->uid('w'),
+                    'type'     => 'hero',
+                    'settings' => [
+                        'badge'          => $this->cleanText((string) ($s['badge'] ?? '')),
+                        'title'          => $this->cleanText((string) ($s['title'] ?? $s['heading'] ?? 'Welcome')),
+                        'subtitle'       => $this->cleanText((string) ($s['text'] ?? $s['sub_heading'] ?? '')),
+                        'primaryLabel'   => $this->cleanText((string) ($s['btn_text'] ?? 'Get Started')),
+                        'primaryUrl'     => (string) ($s['btn_link'] ?? '#'),
+                        'secondaryLabel' => '',
+                        'secondaryUrl'   => '',
+                        'align'          => 'center',
+                    ],
+                    'style'    => $style,
+                ]];
+            }
+
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'cta-banner',
+                'settings' => [
+                    'title'    => $this->cleanText((string) ($s['title'] ?? $s['announcement_content'] ?? 'Take the Next Step')),
+                    'subtitle' => $this->cleanText((string) ($s['text'] ?? $s['sub_title'] ?? '')),
+                    'ctaLabel' => $this->cleanText((string) ($s['btn_text'] ?? $s['button_text'] ?? 'Learn More')),
+                    'ctaUrl'   => (string) ($s['btn_link'] ?? $s['button_link'] ?? '#'),
+                ],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Accordions & FAQs (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['accordion', 'uabb-advanced-accordion', 'uabb-faq', 'pp-advanced-accordion', 'pp-faq'], true)) {
+            $rawItems = $s['items'] ?? $s['acc_items'] ?? $s['faq_items'] ?? [];
+            $items    = [];
+            foreach ((array) $rawItems as $it) {
+                if (!is_array($it)) {
+                    continue;
+                }
+                $items[] = [
+                    'question' => $this->cleanText((string) ($it['label'] ?? $it['acc_title'] ?? $it['faq_question'] ?? 'Question')),
+                    'answer'   => $this->cleanText((string) ($it['content'] ?? $it['acc_content'] ?? $it['faq_answer'] ?? '')),
+                ];
+            }
+            return $items !== [] ? [[
+                'id'       => $this->uid('w'),
+                'type'     => 'accordion',
+                'settings' => ['items' => $items],
+                'style'    => $style,
+            ]] : [];
+        }
+
+        // --- Tabs (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['tabs', 'adv-tabs', 'pp-advanced-tabs'], true)) {
+            $items = [];
+            foreach ((array) ($s['items'] ?? []) as $it) {
+                if (!is_array($it)) {
+                    continue;
+                }
+                $items[] = [
+                    'label'   => $this->cleanText((string) ($it['label'] ?? 'Tab')),
+                    'content' => $this->cleanText((string) ($it['content'] ?? $it['ct_content'] ?? '')),
+                ];
+            }
+            return $items !== [] ? [[
+                'id'       => $this->uid('w'),
+                'type'     => 'tabs',
+                'settings' => ['items' => $items],
+                'style'    => $style,
+            ]] : [];
+        }
+
+        // --- Testimonials (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['testimonials', 'adv-testimonials', 'pp-testimonials'], true)) {
+            $list = is_array($s['testimonials'] ?? null) ? $s['testimonials'] : [];
+            if ($list === [] && (!empty($s['testimonial']) || !empty($s['testimonial_author']))) {
+                $list = [$s];
+            }
+            $out = [];
+            foreach ($list as $t) {
+                if (!is_array($t)) {
+                    continue;
+                }
+                $out[] = [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'testimonial',
+                    'settings' => [
+                        'quote'  => $this->cleanText((string) ($t['testimonial'] ?? '')),
+                        'author' => $this->cleanText((string) ($t['testimonial_author'] ?? $t['title'] ?? $t['name'] ?? 'Client')),
+                        'role'   => $this->cleanText((string) ($t['testimonial_designation'] ?? $t['subtitle'] ?? '')),
+                        'rating' => 5,
+                    ],
+                    'style'    => $style,
+                ];
+            }
+            return $out;
+        }
+
+        // --- Pricing Tables (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['pricing-table', 'uabb-price-box', 'pp-pricing-table'], true)) {
+            $plans = [];
+            foreach ((array) ($s['pricing_columns'] ?? []) as $col) {
+                if (!is_array($col)) {
+                    continue;
+                }
+                $rawFeats = $col['features'] ?? [];
+                if (is_string($rawFeats)) {
+                    $rawFeats = array_filter(array_map('trim', preg_split('/\r\n|\r|\n/', $rawFeats) ?: []));
+                }
+                $plans[] = [
+                    'name'     => $this->cleanText((string) ($col['title'] ?? 'Plan')),
+                    'price'    => $this->cleanText((string) ($col['price'] ?? '$0')),
+                    'period'   => $this->cleanText((string) ($col['duration'] ?? '/mo')),
+                    'featured' => !empty($col['featured']) || ($col['set_featured'] ?? '') === 'yes' || ($col['hl_featured'] ?? '') === 'yes',
+                    'cta'      => $this->cleanText((string) ($col['button_text'] ?? $col['btn_text'] ?? 'Choose Plan')),
+                    'url'      => (string) ($col['button_url'] ?? $col['btn_link'] ?? '#'),
+                    'features' => array_values(array_map(fn ($f): string => $this->cleanText((string) $f), (array) $rawFeats)),
+                ];
+            }
+            return $plans !== [] ? [[
+                'id'       => $this->uid('w'),
+                'type'     => 'pricing-table',
+                'settings' => ['plans' => $plans],
+                'style'    => $style,
+            ]] : [];
+        }
+
+        // --- Stats Counters / Numbers (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['numbers', 'uabb-numbers', 'pp-counter'], true)) {
+            $prefix = (string) ($s['number_prefix'] ?? $s['before_number_text'] ?? '');
+            $number = (string) ($s['number'] ?? '0');
+            $suffix = (string) ($s['number_suffix'] ?? $s['after_number_text'] ?? '');
+            $label  = $this->cleanText((string) ($s['title'] ?? $s['after_number_text'] ?? $s['before_number_text'] ?? 'Metric'));
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'stats-counter',
+                'settings' => [
+                    'items' => [
+                        ['value' => trim($prefix . $number . $suffix), 'label' => $label],
+                    ],
+                ],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Video Embeds (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['video', 'uabb-video', 'pp-video'], true)) {
+            $url = (string) ($s['youtube_link'] ?? $s['youtube_url'] ?? $s['vimeo_link'] ?? $s['vimeo_url'] ?? $s['hosted_url'] ?? $s['video_src'] ?? '');
+            if ($url === '' && !empty($s['embed_code']) && preg_match('/src=["\']([^"\']+)["\']/', (string) $s['embed_code'], $m)) {
+                $url = $m[1];
+            }
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'video-embed',
+                'settings' => ['url' => $url, 'title' => $this->cleanText((string) ($s['title'] ?? 'Video'))],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Contact Forms (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['contact-form', 'uabb-contact-form', 'uabb-contact-form7', 'uabb-wpforms', 'pp-contact-form', 'pp-contact-form-7', 'pp-wpforms', 'pp-gravity-form'], true)) {
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'contact-form',
+                'settings' => [
+                    'title'       => $this->cleanText((string) ($s['form_title'] ?? $s['custom_title'] ?? 'Contact Us')),
+                    'submitLabel' => $this->cleanText((string) ($s['btn_text'] ?? $s['button_text'] ?? 'Send Message')),
+                ],
+                'style'    => $style,
+            ]];
+        }
+
+        // --- Spacers & Dividers (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['separator', 'uabb-separator', 'spacer-gap', 'pp-spacer', 'pp-divider', 'pp-line-separator'], true)) {
+            $height = (int) ($s['desktop_space'] ?? $s['spacer_height'] ?? $s['height'] ?? 32);
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'spacer-divider',
+                'settings' => [
+                    'height'      => max(8, min(200, $height)),
+                    'showDivider' => !str_contains($slug, 'spacer'),
+                ],
+            ]];
+        }
+
+        // --- Generic Fallback for Custom Child-Theme or Uncommon BB/UABB/PowerPack Modules ---
+        $this->fallbackModules[] = $slug !== '' ? $slug : 'unknown';
+        $fallbackWidgets         = [];
+
+        foreach (['title', 'heading', 'heading_title'] as $k) {
+            if (!empty($s[$k]) && is_string($s[$k])) {
+                $fallbackWidgets[] = [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'heading',
+                    'settings' => ['text' => $this->cleanText($s[$k]), 'tag' => 'h3', 'align' => 'left'],
+                ];
+                break;
+            }
+        }
+        foreach (['text', 'description', 'content', 'editor'] as $k) {
+            if (!empty($s[$k]) && is_string($s[$k])) {
+                $txt = $this->cleanText($s[$k]);
+                if ($txt !== '') {
+                    $fallbackWidgets[] = [
+                        'id'       => $this->uid('w'),
+                        'type'     => 'text',
+                        'settings' => ['text' => $txt, 'align' => 'left'],
+                    ];
+                }
+                break;
+            }
+        }
+
+        return $fallbackWidgets;
+    }
+
+    /**
+     * @param array<string, mixed> $rowSettings
+     */
+    private function deriveBeaverRowLabel(array $rowSettings, int $rowNum, int $cgIdx): string
+    {
+        $label = trim((string) ($rowSettings['node_label'] ?? $rowSettings['id'] ?? ''));
+        if ($label !== '') {
+            return $cgIdx === 0 ? $label : "{$label} (Part " . ($cgIdx + 1) . ')';
+        }
+        return 'Migrated Row ' . $rowNum . ($cgIdx > 0 ? '.' . ($cgIdx + 1) : '');
+    }
+
+    /**
+     * @param array<string, mixed> $s
+     * @return array<string, string>
+     */
+    private function mapBeaverRowSettings(array $s, int $sectionIndex): array
+    {
+        $bgType  = (string) ($s['bg_type'] ?? 'none');
+        $bgColor = $this->normalizeHex((string) ($s['bg_color'] ?? ''));
+        $bg      = $sectionIndex % 2 === 0 ? 'surface' : 'subtle';
+
+        if ($bgType === 'gradient') {
+            $bg = 'gradient';
+        } elseif ($bgColor !== '' && $this->isDarkHex($bgColor)) {
+            $bg = 'dark';
+        }
+
+        $padTop = isset($s['padding_top']) && is_numeric($s['padding_top']) ? (int) $s['padding_top'] : 64;
+        $padBot = isset($s['padding_bottom']) && is_numeric($s['padding_bottom']) ? (int) $s['padding_bottom'] : 64;
+        $maxW   = isset($s['max_content_width']) && is_numeric($s['max_content_width']) ? (int) $s['max_content_width'] . 'px' : '1140px';
+
+        return [
+            'bg'       => $bg,
+            'padding'  => "{$padTop}px 24px {$padBot}px 24px",
+            'maxWidth' => $maxW,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $s
+     * @return array<string, mixed>
+     */
+    private function extractBeaverModuleStyle(array $s): array
+    {
+        $style = [];
+        $bg    = $this->normalizeHex((string) ($s['bg_color'] ?? ''));
+        if ($bg !== '') {
+            $style['bgColor'] = $bg;
+        }
+        $anim = strtolower((string) ($s['animation']['style'] ?? $s['animation'] ?? ''));
+        if (str_contains($anim, 'fade')) {
+            $style['animation'] = 'fade-up';
+        } elseif (str_contains($anim, 'zoom')) {
+            $style['animation'] = 'zoom-in';
+        } elseif (str_contains($anim, 'slide')) {
+            $style['animation'] = 'slide-left';
+        }
+        return $style;
     }
 
     /**
@@ -157,7 +829,7 @@ final class LegacyContentConverter
                 'settings' => [
                     'text'  => $this->cleanText((string) ($s['title'] ?? 'Heading')),
                     'tag'   => in_array($s['header_size'] ?? 'h2', ['h1', 'h2', 'h3', 'h4'], true) ? (string) ($s['header_size'] ?? 'h2') : 'h2',
-                    'align' => in_array($s['align'] ?? 'left', ['left', 'center', 'right'], true) ? (string) ($s['align'] ?? 'left') : 'left',
+                    'align' => $this->normalizeAlign((string) ($s['align'] ?? 'left')),
                 ],
             ],
             'text-editor' => [
@@ -175,7 +847,7 @@ final class LegacyContentConverter
                     'label' => $this->cleanText((string) ($s['text'] ?? 'Learn More')),
                     'url'   => (string) ($s['link']['url'] ?? '#'),
                     'style' => 'solid',
-                    'align' => in_array($s['align'] ?? 'left', ['left', 'center', 'right'], true) ? (string) ($s['align'] ?? 'left') : 'left',
+                    'align' => $this->normalizeAlign((string) ($s['align'] ?? 'left')),
                 ],
             ],
             'image' => [
@@ -244,7 +916,7 @@ final class LegacyContentConverter
     }
 
     /**
-     * Convert WPBakery ([vc_*]) and Divi ([et_pb_*]) shortcodes without leaking any shortcode syntax.
+     * Convert WPBakery ([vc_*]), Divi ([et_pb_*]), and Beaver Builder ([fl_builder_*]) shortcodes.
      *
      * @return list<array<string, mixed>>
      */
@@ -267,8 +939,7 @@ final class LegacyContentConverter
             }
         }
 
-        // Strip all legacy shortcode brackets cleanly while preserving inner HTML/text.
-        $cleanedHtml = preg_replace('/\[\/?(?:vc_|et_pb_|fl_builder)[^\]]*\]/i', "\n", $content) ?? $content;
+        $cleanedHtml = preg_replace('/\[\/?(?:vc_|et_pb_|fl_builder|uabb_|pp_)[^\]]*\]/i', "\n", $content) ?? $content;
         $sections    = $this->convertHtmlToSections($postTitle, $cleanedHtml);
 
         if ($widgets !== [] && $sections !== []) {
@@ -361,6 +1032,52 @@ final class LegacyContentConverter
         ];
     }
 
+    private function deepToArray(mixed $value): mixed
+    {
+        if (is_object($value)) {
+            $value = get_object_vars($value);
+        }
+        if (is_array($value)) {
+            $res = [];
+            foreach ($value as $k => $v) {
+                $res[$k] = $this->deepToArray($v);
+            }
+            return $res;
+        }
+        return $value;
+    }
+
+    private function normalizeAlign(string $align): string
+    {
+        $a = strtolower(trim($align));
+        return in_array($a, ['left', 'center', 'right'], true) ? $a : 'left';
+    }
+
+    private function normalizeHex(string $raw): string
+    {
+        $hex = ltrim(trim($raw), '#');
+        if (preg_match('/^[0-9a-f]{3}([0-9a-f]{3})?$/i', $hex)) {
+            return '#' . strtolower($hex);
+        }
+        return '';
+    }
+
+    private function isDarkHex(string $hex): bool
+    {
+        $h = ltrim($hex, '#');
+        if (strlen($h) === 3) {
+            $h = $h[0] . $h[0] . $h[1] . $h[1] . $h[2] . $h[2];
+        }
+        if (strlen($h) !== 6) {
+            return false;
+        }
+        $r   = hexdec(substr($h, 0, 2));
+        $g   = hexdec(substr($h, 2, 2));
+        $b   = hexdec(substr($h, 4, 2));
+        $lum = (0.299 * $r + 0.587 * $g + 0.114 * $b) / 255;
+        return $lum < 0.35;
+    }
+
     private function cleanText(string $raw): string
     {
         $plain = html_entity_decode(strip_tags($raw), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -380,7 +1097,48 @@ if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''))
     $converter = new LegacyContentConverter();
 
     if (isset($opts['self-test'])) {
-        // 1. Elementor JSON test
+        // 1. Beaver Builder + UABB + PowerPack PHP-serialized _fl_builder_data test
+        $mkNode = static function (string $id, string $type, ?string $parent, int $pos, array $settings): \stdClass {
+            $o           = new \stdClass();
+            $o->node     = $id;
+            $o->type     = $type;
+            $o->parent   = $parent;
+            $o->position = $pos;
+            $o->settings = (object) $settings;
+            return $o;
+        };
+
+        $bbSerialized = serialize([
+            // Row 1: Dark hero with UABB Heading + PowerPack Dual Button
+            'row1' => $mkNode('row1', 'row', null, 0, ['node_label' => 'Hero Row', 'bg_type' => 'color', 'bg_color' => '0f172a', 'padding_top' => 90, 'padding_bottom' => 90]),
+            'cg1'  => $mkNode('cg1', 'column-group', 'row1', 0, []),
+            'c1'   => $mkNode('c1', 'column', 'cg1', 0, ['size' => 100]),
+            'm1'   => $mkNode('m1', 'module', 'c1', 0, ['type' => 'uabb-heading', 'heading' => 'Legacy Beaver + UABB Hero', 'tag' => 'h1', 'alignment' => 'center', 'desc' => 'Converted seamlessly to AGY Builder.']),
+            'm2'   => $mkNode('m2', 'module', 'c1', 1, ['type' => 'pp-dual-button', 'button_1_title' => 'Start Now', 'button_1_link' => '/start', 'button_2_title' => 'Learn More', 'button_2_link' => '/about']),
+
+            // Row 2: 2-column row with PowerPack InfoBox & Counter + UABB Accordion & Pricing Box
+            'row2' => $mkNode('row2', 'row', null, 1, ['node_label' => 'Services & FAQ', 'bg_type' => 'none']),
+            'cg2'  => $mkNode('cg2', 'column-group', 'row2', 0, []),
+            'c2a'  => $mkNode('c2a', 'column', 'cg2', 0, ['size' => 50]),
+            'c2b'  => $mkNode('c2b', 'column', 'cg2', 1, ['size' => 50]),
+            'm3'   => $mkNode('m3', 'module', 'c2a', 0, ['type' => 'pp-infobox', 'title' => 'PowerPack Service Card', 'description' => 'Fast, modern architecture.', 'read_more_text' => 'Explore', 'link' => '/services']),
+            'm4'   => $mkNode('m4', 'module', 'c2a', 1, ['type' => 'pp-counter', 'number' => '99.9', 'number_suffix' => '%', 'title' => 'Uptime']),
+            'm5'   => $mkNode('m5', 'module', 'c2b', 0, ['type' => 'uabb-advanced-accordion', 'acc_items' => [(object) ['acc_title' => 'Does UABB migrate?', 'acc_content' => 'Yes, cleanly to native accordion.']]]),
+            'm6'   => $mkNode('m6', 'module', 'c2b', 1, ['type' => 'pp-cta', 'title' => 'Ready to Upgrade?', 'text' => 'Zero plugin bloat.', 'button_text' => 'Contact Us', 'button_link' => '/contact']),
+
+            // Row 3: UABB Price Box + PowerPack Tabs + Testimonials + Contact Form
+            'row3' => $mkNode('row3', 'row', null, 2, ['node_label' => 'Pricing & Contact', 'bg_type' => 'gradient']),
+            'cg3'  => $mkNode('cg3', 'column-group', 'row3', 0, []),
+            'c3'   => $mkNode('c3', 'column', 'cg3', 0, ['size' => 100]),
+            'm7'   => $mkNode('m7', 'module', 'c3', 0, ['type' => 'uabb-price-box', 'pricing_columns' => [(object) ['title' => 'Growth', 'price' => '$49', 'duration' => '/mo', 'set_featured' => 'yes', 'features' => "Fast Hosting\nAGY Builder", 'btn_text' => 'Choose', 'btn_link' => '/buy']]]),
+            'm8'   => $mkNode('m8', 'module', 'c3', 1, ['type' => 'pp-advanced-tabs', 'items' => [(object) ['label' => 'Speed', 'content' => 'Zero heavy runtime JS.']]]),
+            'm9'   => $mkNode('m9', 'module', 'c3', 2, ['type' => 'pp-testimonials', 'testimonials' => [(object) ['testimonial' => 'Migrated in minutes!', 'title' => 'Maria Santos', 'subtitle' => 'Founder']]]),
+            'm10'  => $mkNode('m10', 'module', 'c3', 3, ['type' => 'uabb-contact-form', 'form_title' => 'Get In Touch', 'btn_text' => 'Send']),
+        ]);
+
+        $bbOut = $converter->convert('Beaver Home', '', null, $bbSerialized);
+
+        // 2. Elementor JSON test
         $elementorSample = json_encode([
             [
                 'elType'   => 'section',
@@ -398,26 +1156,55 @@ if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''))
         ], JSON_THROW_ON_ERROR);
         $elOut = $converter->convert('Home', '', $elementorSample);
 
-        // 2. WPBakery shortcode test
+        // 3. WPBakery shortcode test
         $vcSample = '[vc_row][vc_column][vc_column_text]<h2>Old WPBakery Heading</h2><p>Legacy copy here.</p>[/vc_column_text][vc_btn title="Contact Us" link="url:%2Fcontact|"][/vc_column][/vc_row]';
         $vcOut    = $converter->convert('Services', $vcSample);
 
-        // 3. Gutenberg test
+        // 4. Gutenberg test
         $gbSample = '<!-- wp:heading --><h2>About Our Company</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Founded in 2015.</p><!-- /wp:paragraph -->';
         $gbOut    = $converter->convert('About', $gbSample);
 
+        $bbWidgetTypes = [];
+        foreach ($bbOut['sections'] as $sec) {
+            foreach ($sec['columns'] as $col) {
+                foreach ($col['widgets'] as $w) {
+                    $bbWidgetTypes[] = $w['type'];
+                }
+            }
+        }
+
         $vcJson = json_encode($vcOut, JSON_THROW_ON_ERROR);
-        $ok     = $elOut['source_format'] === 'elementor'
+        $bbOk   = $bbOut['source_format'] === 'beaver_builder+powerpack+uabb'
+            && count($bbOut['sections']) === 3
+            && $bbOut['sections'][0]['settings']['bg'] === 'dark'
+            && count($bbOut['sections'][1]['columns']) === 2
+            && in_array('heading', $bbWidgetTypes, true)
+            && in_array('feature-grid', $bbWidgetTypes, true)
+            && in_array('stats-counter', $bbWidgetTypes, true)
+            && in_array('accordion', $bbWidgetTypes, true)
+            && in_array('cta-banner', $bbWidgetTypes, true)
+            && in_array('pricing-table', $bbWidgetTypes, true)
+            && in_array('tabs', $bbWidgetTypes, true)
+            && in_array('testimonial', $bbWidgetTypes, true)
+            && in_array('contact-form', $bbWidgetTypes, true)
+            && $bbOut['conversion_meta']['fallback_modules'] === [];
+
+        $ok = $bbOk
+            && $elOut['source_format'] === 'elementor'
             && count($elOut['sections'][0]['columns'][0]['widgets']) === 3
             && $vcOut['source_format'] === 'wpbakery'
             && !str_contains($vcJson, '[vc_')
             && $gbOut['source_format'] === 'gutenberg';
 
         echo json_encode([
-            'self_test_passed'  => $ok,
-            'elementor_widgets' => count($elOut['sections'][0]['columns'][0]['widgets']),
-            'wpbakery_clean'    => !str_contains($vcJson, '[vc_'),
-            'gutenberg_widgets' => count($gbOut['sections'][0]['columns'][0]['widgets']),
+            'self_test_passed'       => $ok,
+            'beaver_source_format'   => $bbOut['source_format'],
+            'beaver_sections'        => count($bbOut['sections']),
+            'beaver_widget_types'    => array_values(array_unique($bbWidgetTypes)),
+            'beaver_fallbacks'       => $bbOut['conversion_meta']['fallback_modules'],
+            'elementor_widgets'      => count($elOut['sections'][0]['columns'][0]['widgets']),
+            'wpbakery_clean'         => !str_contains($vcJson, '[vc_'),
+            'gutenberg_widgets'      => count($gbOut['sections'][0]['columns'][0]['widgets']),
         ], JSON_PRETTY_PRINT) . "\n";
         exit($ok ? 0 : 1);
     }
@@ -434,25 +1221,35 @@ if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''))
     $_SERVER['REQUEST_URI'] = '/';
     require_once $wpPath . '/wp-load.php';
 
-    $posts   = \get_posts(['post_type' => 'page', 'post_status' => 'publish', 'posts_per_page' => -1]);
+    $posts   = \get_posts(['post_type' => ['page', 'post'], 'post_status' => 'publish', 'posts_per_page' => -1]);
     $summary = [];
 
     foreach ($posts as $post) {
-        $elMeta = \get_post_meta($post->ID, '_elementor_data', true);
-        $layout = $converter->convert((string) $post->post_title, (string) $post->post_content, is_string($elMeta) ? $elMeta : null);
+        $bbEnabled = \get_post_meta($post->ID, '_fl_builder_enabled', true);
+        $bbMeta    = $bbEnabled ? \get_post_meta($post->ID, '_fl_builder_data', true) : null;
+        $elMeta    = \get_post_meta($post->ID, '_elementor_data', true);
+
+        $layout = $converter->convert(
+            (string) $post->post_title,
+            (string) $post->post_content,
+            is_string($elMeta) ? $elMeta : null,
+            $bbMeta
+        );
 
         if ($apply) {
             \update_post_meta($post->ID, '_agy_builder_layout', \wp_slash((string) \wp_json_encode($layout)));
         }
 
         $summary[] = [
-            'post_id'       => $post->ID,
-            'slug'          => $post->post_name,
-            'source_format' => $layout['source_format'],
-            'sections'      => count($layout['sections']),
-            'applied'       => $apply,
+            'post_id'          => $post->ID,
+            'post_type'        => $post->post_type,
+            'slug'             => $post->post_name,
+            'source_format'    => $layout['source_format'],
+            'sections'         => count($layout['sections']),
+            'fallback_modules' => $layout['conversion_meta']['fallback_modules'],
+            'applied'          => $apply,
         ];
     }
 
-    echo json_encode(['mode' => $apply ? 'apply' : 'dry-run', 'migrated_pages' => $summary], JSON_PRETTY_PRINT) . "\n";
+    echo json_encode(['mode' => $apply ? 'apply' : 'dry-run', 'migrated_items' => $summary], JSON_PRETTY_PRINT) . "\n";
 }

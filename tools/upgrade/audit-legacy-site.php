@@ -58,12 +58,19 @@ $plugins = $listDirs($pluginsDir);
 $themes  = $listDirs($themesDir);
 
 $legacyBuilderSlugs = [
-    'elementor'         => 'Elementor',
-    'elementor-pro'     => 'Elementor Pro',
-    'js_composer'       => 'WPBakery Page Builder',
-    'divi-builder'      => 'Divi Builder',
-    'bb-plugin'         => 'Beaver Builder',
-    'oxygen'            => 'Oxygen Builder',
+    'elementor'                               => 'Elementor',
+    'elementor-pro'                           => 'Elementor Pro',
+    'js_composer'                             => 'WPBakery Page Builder',
+    'divi-builder'                            => 'Divi Builder',
+    'bb-plugin'                               => 'Beaver Builder (Pro/Agency)',
+    'beaver-builder-lite-version'             => 'Beaver Builder Lite',
+    'bb-theme-builder'                        => 'Beaver Themer',
+    'bb-ultimate-addon'                       => 'UABB (Ultimate Addons for Beaver Builder)',
+    'ultimate-addons-for-beaver-builder-lite' => 'UABB Lite',
+    'bbpowerpack'                             => 'PowerPack for Beaver Builder',
+    'powerpack-addon-for-beaver-builder'      => 'PowerPack for Beaver Builder',
+    'powerpack-lite-for-beaver-builder'       => 'PowerPack Lite for Beaver Builder',
+    'oxygen'                                  => 'Oxygen Builder',
 ];
 
 $supersededCacheSlugs = [
@@ -82,6 +89,22 @@ foreach ($legacyBuilderSlugs as $slug => $label) {
 }
 if (in_array('Divi', $themes, true) || in_array('divi', $themes, true)) {
     $detectedBuilders[] = ['slug' => 'Divi', 'name' => 'Divi Theme Builder'];
+}
+if (in_array('bb-theme', $themes, true) || in_array('bb-theme-child', $themes, true)) {
+    $detectedBuilders[] = ['slug' => 'bb-theme', 'name' => 'Beaver Builder Theme'];
+}
+
+// Detect custom Beaver Builder modules inside active/installed themes
+$customBbModules = [];
+foreach ($themes as $themeSlug) {
+    foreach (['inc/beaver-modules', 'fl-builder/modules'] as $sub) {
+        $modPath = $themesDir . DIRECTORY_SEPARATOR . $themeSlug . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $sub);
+        if (is_dir($modPath)) {
+            foreach ($listDirs($modPath) as $modDir) {
+                $customBbModules[] = "{$themeSlug}/{$sub}/{$modDir}";
+            }
+        }
+    }
 }
 
 $supersededPlugins = array_values(array_intersect($plugins, $supersededCacheSlugs));
@@ -136,6 +159,7 @@ $report = [
     'plugins'                  => $plugins,
     'themes'                   => $themes,
     'detected_legacy_builders' => $detectedBuilders,
+    'custom_beaver_modules'    => $customBbModules,
     'superseded_cache_plugins' => $supersededPlugins,
     'php84_hazards_count'      => count($phpHazards),
     'php84_hazards'            => $phpHazards,

@@ -178,7 +178,7 @@ qaCheck(
 // 5. Frontend Homepage + Zero PHP Errors + Zero Legacy Shortcode Leakage + JSON-LD
 $home = httpRequest($base . '/');
 $phpErrorLeak = (bool) preg_match('/\b(Fatal error|Parse error|Warning:|Notice:|Deprecated:)\b/', $home['body']);
-$shortcodeLeak = (bool) preg_match('/\[(vc_row|vc_column|et_pb_section|et_pb_row|fl_builder|elementor-template)\b/i', $home['body']);
+$shortcodeLeak = (bool) preg_match('/\[(vc_row|vc_column|et_pb_section|et_pb_row|fl_builder|uabb_|pp_|elementor-template)\b/i', $home['body']);
 qaCheck(
     'frontend.homepage_render',
     'P0',
