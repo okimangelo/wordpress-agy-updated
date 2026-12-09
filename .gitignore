@@ -2,7 +2,7 @@
 .env
 .env.local
 .env.*.local
-wp-config.php
+/wp-config.php
 
 # Composer & Node dependencies
 vendor/
