@@ -1,5 +1,14 @@
-
-# Local Docker config & debug logs
+# Local Docker / Bedrock config & secrets
+.env
+.env.local
+.env.*.local
 wp-config.php
+
+# Composer & Node dependencies
+vendor/
+wp-content/themes/agy-builder/node_modules/
+wp-content/themes/agy-builder/public/hot
+
+# Debug logs & runtime caches
 wp-content/debug.log
 wp-content/cache/

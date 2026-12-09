@@ -1,0 +1,57 @@
+{
+  "name": "okimangelo/bedrock-wp-agy",
+  "type": "project",
+  "license": "MIT",
+  "description": "Roots Bedrock site starter pulling WordPress 7.1.5 AGY core directly from https://github.com/okimangelo/wordpress-agy-updated.",
+  "homepage": "https://github.com/okimangelo/wordpress-agy-updated",
+  "repositories": [
+    {
+      "type": "vcs",
+      "url": "https://github.com/okimangelo/wordpress-agy-updated"
+    },
+    {
+      "type": "composer",
+      "url": "https://wpackagist.org",
+      "only": [
+        "wpackagist-plugin/*",
+        "wpackagist-theme/*"
+      ]
+    }
+  ],
+  "require": {
+    "php": ">=8.3",
+    "composer/installers": "^2.3",
+    "okimangelo/wordpress-agy-updated": "dev-main",
+    "oscarotero/env": "^2.1",
+    "roots/bedrock-autoloader": "^1.0",
+    "roots/bedrock-disallow-indexing": "^2.0",
+    "roots/wordpress-core-installer": "^1.100",
+    "roots/wp-config": "^1.0",
+    "vlucas/phpdotenv": "^5.6"
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "preferred-install": "dist",
+    "sort-packages": true,
+    "allow-plugins": {
+      "composer/installers": true,
+      "roots/wordpress-core-installer": true
+    }
+  },
+  "minimum-stability": "dev",
+  "prefer-stable": true,
+  "extra": {
+    "installer-paths": {
+      "web/app/mu-plugins/{$name}/": [
+        "type:wordpress-muplugin"
+      ],
+      "web/app/plugins/{$name}/": [
+        "type:wordpress-plugin"
+      ],
+      "web/app/themes/{$name}/": [
+        "type:wordpress-theme"
+      ]
+    },
+    "wordpress-install-dir": "web/wp"
+  }
+}

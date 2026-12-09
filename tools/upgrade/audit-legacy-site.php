@@ -17,7 +17,14 @@ if ($path === '' || !is_dir($path)) {
     exit(2);
 }
 
-$versionFile = $path . DIRECTORY_SEPARATOR . 'wp-includes' . DIRECTORY_SEPARATOR . 'version.php';
+// Detect Roots Bedrock layout (web/wp + web/app) vs classic/dual-mode layout
+$isBedrockLayout = is_dir($path . DIRECTORY_SEPARATOR . 'web' . DIRECTORY_SEPARATOR . 'wp')
+    && is_dir($path . DIRECTORY_SEPARATOR . 'web' . DIRECTORY_SEPARATOR . 'app');
+
+$wpCoreRoot    = $isBedrockLayout ? $path . DIRECTORY_SEPARATOR . 'web' . DIRECTORY_SEPARATOR . 'wp' : $path;
+$wpContentRoot = $isBedrockLayout ? $path . DIRECTORY_SEPARATOR . 'web' . DIRECTORY_SEPARATOR . 'app' : $path . DIRECTORY_SEPARATOR . 'wp-content';
+
+$versionFile = $wpCoreRoot . DIRECTORY_SEPARATOR . 'wp-includes' . DIRECTORY_SEPARATOR . 'version.php';
 $wpVersion   = 'unknown';
 $reqPhp      = 'unknown';
 
@@ -31,11 +38,22 @@ if (is_file($versionFile)) {
     }
 }
 
-$hasAgyCore   = is_file($path . DIRECTORY_SEPARATOR . 'wp-includes' . DIRECTORY_SEPARATOR . 'agy' . DIRECTORY_SEPARATOR . 'bootstrap.php');
-$hasWpConfig  = is_file($path . DIRECTORY_SEPARATOR . 'wp-config.php');
-$hasUploads   = is_dir($path . DIRECTORY_SEPARATOR . 'wp-content' . DIRECTORY_SEPARATOR . 'uploads');
-$pluginsDir   = $path . DIRECTORY_SEPARATOR . 'wp-content' . DIRECTORY_SEPARATOR . 'plugins';
-$themesDir    = $path . DIRECTORY_SEPARATOR . 'wp-content' . DIRECTORY_SEPARATOR . 'themes';
+$hasAgyCore   = is_file($wpCoreRoot . DIRECTORY_SEPARATOR . 'wp-includes' . DIRECTORY_SEPARATOR . 'agy' . DIRECTORY_SEPARATOR . 'bootstrap.php');
+$hasWpConfig  = is_file($path . DIRECTORY_SEPARATOR . 'wp-config.php')
+    || is_file($path . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'application.php');
+$hasUploads   = is_dir($wpContentRoot . DIRECTORY_SEPARATOR . 'uploads');
+$pluginsDir   = $wpContentRoot . DIRECTORY_SEPARATOR . 'plugins';
+$themesDir    = $wpContentRoot . DIRECTORY_SEPARATOR . 'themes';
+
+$rootsStack = [
+    'layout_mode'           => $isBedrockLayout ? 'bedrock' : (is_file($path . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'application.php') ? 'dual-mode' : 'classic'),
+    'bedrock_config'        => is_file($path . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'application.php'),
+    'env_example_present'   => is_file($path . DIRECTORY_SEPARATOR . '.env.example'),
+    'env_file_present'      => is_file($path . DIRECTORY_SEPARATOR . '.env'),
+    'composer_json'         => is_file($path . DIRECTORY_SEPARATOR . 'composer.json'),
+    'sage_vite_workflow'    => is_file($themesDir . DIRECTORY_SEPARATOR . 'agy-builder' . DIRECTORY_SEPARATOR . 'vite.config.js'),
+    'trellis_ops_present'   => is_file($path . DIRECTORY_SEPARATOR . 'ops' . DIRECTORY_SEPARATOR . 'trellis' . DIRECTORY_SEPARATOR . 'nginx' . DIRECTORY_SEPARATOR . 'wordpress-agy.conf'),
+];
 
 $listDirs = static function (string $dir): array {
     if (!is_dir($dir)) {
@@ -163,9 +181,12 @@ $report = [
     'superseded_cache_plugins' => $supersededPlugins,
     'php84_hazards_count'      => count($phpHazards),
     'php84_hazards'            => $phpHazards,
+    'roots_stack'              => $rootsStack,
     'recommended_next_steps'   => array_values(array_filter([
         !$hasAgyCore ? 'Overlay WordPress 7.1.5 AGY core (wp-admin, wp-includes, wp-includes/agy, wp-settings.php).' : null,
-        !in_array('agy-builder', $themes, true) ? 'Install and activate wp-content/themes/agy-builder.' : null,
+        !$rootsStack['bedrock_config'] ? 'Adopt Roots Bedrock config (config/application.php, config/environments/*.php, .env, composer.json).' : null,
+        !in_array('agy-builder', $themes, true) ? 'Install and activate wp-content/themes/agy-builder (with Sage Vite + Tailwind workflow).' : null,
+        !$rootsStack['trellis_ops_present'] ? 'Provision Trellis-style hardened Nginx/PHP-FPM ops (ops/trellis/ + docker-compose.production.yml).' : null,
         $detectedBuilders !== [] ? 'Run migrate-content-to-builder.php to convert legacy builder layouts into _agy_builder_layout JSON.' : 'Run migrate-content-to-builder.php to convert classic/Gutenberg pages into _agy_builder_layout JSON.',
         $supersededPlugins !== [] ? 'Deactivate redundant caching plugins superseded by AGY SurrogateCacheEngine.' : null,
         $phpHazards !== [] ? 'Remediate or replace plugins/themes flagged with PHP 8.4 compatibility hazards.' : null,

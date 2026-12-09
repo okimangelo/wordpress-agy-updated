@@ -27,13 +27,21 @@ $colorScheme = (string) ($globals['colorScheme'] ?? 'light dark');
       <span><?php echo esc_html(!empty($globals['brandName']) ? (string) $globals['brandName'] : (string) get_bloginfo('name')); ?></span>
     </a>
     <nav class="agy-site-nav" aria-label="Primary">
-      <a href="<?php echo esc_url(home_url('/')); ?>">Home</a>
-      <a href="<?php echo esc_url(rest_url('agy/v1/health')); ?>">AGY Health</a>
-      <a href="<?php echo esc_url(home_url('/llms.txt')); ?>">llms.txt</a>
+      <?php
+      if (function_exists('has_nav_menu') && has_nav_menu('primary')) {
+          wp_nav_menu([
+              'theme_location' => 'primary',
+              'container'      => false,
+              'menu_class'     => 'agy-nav-menu',
+              'depth'          => 2,
+              'fallback_cb'    => false,
+          ]);
+      } else {
+          echo '<ul class="agy-nav-menu"><li><a href="' . esc_url(home_url('/')) . '">Home</a></li></ul>';
+      }
+      ?>
       <?php if (current_user_can('edit_pages')) : ?>
         <a class="agy-nav-cta" href="<?php echo esc_url(add_query_arg('agy_builder', '1')); ?>"><?php echo esc_html((string) ($globals['headerCtaLabel'] ?: '✦ Visual Builder')); ?></a>
-      <?php else : ?>
-        <a class="agy-nav-cta" href="<?php echo esc_url(wp_login_url(add_query_arg('agy_builder', '1'))); ?>">Sign In to Build</a>
       <?php endif; ?>
     </nav>
   </div>

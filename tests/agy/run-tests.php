@@ -28,6 +28,8 @@ use WordPress\Agy\Hooks\TypedHookRegistry;
 use WordPress\Agy\Multilingual\LocaleRouter;
 use WordPress\Agy\Multilingual\TranslationGraph;
 use WordPress\Agy\RestApi;
+use WordPress\Agy\Roots\BedrockConfig;
+use WordPress\Agy\Roots\EnvLoader;
 use WordPress\Agy\Runtime\RuntimeRequirements;
 use WordPress\Agy\Security\PackageSigner;
 use WordPress\Agy\Security\PermissionManifest;
@@ -461,6 +463,122 @@ test('Upgrade 8: OpenAPI 3.1, MCP JSON-RPC Bridge & GEO Markdown/llms.txt', stat
         ['title' => 'Docs', 'url' => 'https://example.org/docs', 'summary' => 'API docs'],
     ]);
     assertTrue(str_contains($llms, '- [Docs](https://example.org/docs): API docs'));
+});
+
+// --- Roots.io Integration: Bedrock, Sage & Trellis ---
+
+test('Roots Bedrock: EnvLoader parses .env with coercion, interpolation, and precedence', static function (): void {
+    $tmpDir = makeTempDir('agy_roots_env');
+    try {
+        file_put_contents(
+            $tmpDir . DIRECTORY_SEPARATOR . '.env',
+            implode("\n", [
+                '# Comment line',
+                'AGY_TEST_STR="hello world"',
+                'AGY_TEST_BOOL_TRUE=true',
+                'AGY_TEST_BOOL_FALSE=false',
+                'AGY_TEST_NULL=null',
+                'AGY_TEST_HOST=example.org',
+                'AGY_TEST_URL="https://${AGY_TEST_HOST}/app"',
+            ])
+        );
+
+        putenv('AGY_TEST_PRECEDENCE=from-os');
+        $_ENV['AGY_TEST_PRECEDENCE'] = 'from-os';
+        file_put_contents(
+            $tmpDir . DIRECTORY_SEPARATOR . '.env.local',
+            "AGY_TEST_PRECEDENCE=from-dotenv\nAGY_TEST_LOCAL=yes\n"
+        );
+
+        $loaded = EnvLoader::load($tmpDir, ['.env', '.env.local']);
+        assertSame(2, count($loaded));
+        assertSame('hello world', EnvLoader::get('AGY_TEST_STR'));
+        assertSame(true, EnvLoader::get('AGY_TEST_BOOL_TRUE'));
+        assertSame(false, EnvLoader::get('AGY_TEST_BOOL_FALSE'));
+        assertSame(null, EnvLoader::get('AGY_TEST_NULL', 'fallback'));
+        assertSame('https://example.org/app', EnvLoader::get('AGY_TEST_URL'));
+        assertSame('from-os', EnvLoader::get('AGY_TEST_PRECEDENCE'), 'OS env must win over .env');
+        assertSame('yes', EnvLoader::get('AGY_TEST_LOCAL'));
+    } finally {
+        removeDirRecursive($tmpDir);
+    }
+});
+
+test('Roots Bedrock: BedrockConfig registry & RestApi health roots telemetry', static function (): void {
+    BedrockConfig::reset();
+    BedrockConfig::define('AGY_BEDROCK_SAMPLE', 'enabled');
+    assertSame('enabled', BedrockConfig::get('AGY_BEDROCK_SAMPLE'));
+    BedrockConfig::remove('AGY_BEDROCK_SAMPLE');
+    assertSame('default', BedrockConfig::get('AGY_BEDROCK_SAMPLE', 'default'));
+
+    /** @var RestApi $rest */
+    $rest   = wp_agy()->get(RestApi::class);
+    $health = $rest->healthPayload();
+    assertTrue(isset($health['roots']) && is_array($health['roots']), 'healthPayload must include roots telemetry');
+    assertSame(true, $health['roots']['enabled']);
+    assertSame(true, $health['roots']['bedrock_config_active']);
+    assertSame(true, $health['roots']['composer_manifest']);
+    assertSame(true, $health['roots']['sage_theme_workflow']);
+    assertSame(true, $health['roots']['trellis_ops_present']);
+
+    // Verify Composer manifests expose wordpress-core and pull WP AGY from GitHub VCS
+    $rootComposer = json_decode((string) file_get_contents(__DIR__ . '/../../composer.json'), true, 512, JSON_THROW_ON_ERROR);
+    assertSame('wordpress-core', $rootComposer['type']);
+    assertSame('7.1.5', $rootComposer['provide']['roots/wordpress-core-implementation'] ?? null);
+
+    $bedrockComposer = json_decode((string) file_get_contents(__DIR__ . '/../../ops/bedrock/composer.json'), true, 512, JSON_THROW_ON_ERROR);
+    assertSame('https://github.com/okimangelo/wordpress-agy-updated', $bedrockComposer['repositories'][0]['url'] ?? null);
+    assertSame('dev-main', $bedrockComposer['require']['okimangelo/wordpress-agy-updated'] ?? null);
+    assertSame('web/wp', $bedrockComposer['extra']['wordpress-install-dir'] ?? null);
+});
+
+test('Roots Sage: SageBridge resolves Vite fallback/manifest/hot assets and renders Blade views', static function (): void {
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/app/View/Composers/AppComposer.php';
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/inc/SageBridge.php';
+
+    $tmpTheme = makeTempDir('agy_sage_theme');
+    try {
+        // 1. Fallback mode (no hot file, no manifest)
+        $bridge = new \AgyBuilder\SageBridge($tmpTheme, 'https://example.org/wp-content/themes/agy-builder');
+        $fallback = $bridge->resolveAssets();
+        assertSame('fallback', $fallback['mode']);
+
+        // 2. Manifest mode (npm run build)
+        mkdir($tmpTheme . '/public/build', 0755, true);
+        file_put_contents(
+            $tmpTheme . '/public/build/manifest.json',
+            json_encode([
+                'resources/js/app.js'   => ['file' => 'assets/app-abc123.js', 'css' => ['assets/app-abc123.css']],
+                'resources/css/app.css' => ['file' => 'assets/styles-def456.css'],
+            ], JSON_THROW_ON_ERROR)
+        );
+        $manifest = $bridge->resolveAssets();
+        assertSame('manifest', $manifest['mode']);
+        assertSame(['https://example.org/wp-content/themes/agy-builder/public/build/assets/app-abc123.js'], $manifest['scripts']);
+        assertSame(2, count($manifest['styles']));
+
+        // 3. Hot HMR mode (npm run dev)
+        file_put_contents($tmpTheme . '/public/hot', 'http://localhost:5173');
+        $hot = $bridge->resolveAssets();
+        assertSame('hot', $hot['mode']);
+        assertSame('http://localhost:5173/@vite/client', $hot['scripts'][0]);
+
+        // 4. Blade template compilation & view rendering with escaping + @include
+        $realBridge = new \AgyBuilder\SageBridge(
+            __DIR__ . '/../../wp-content/themes/agy-builder',
+            'https://example.org/wp-content/themes/agy-builder'
+        );
+        $html = $realBridge->renderView('layouts.app', [
+            'title'    => 'Hello <Sage>',
+            'subtitle' => 'Vite + Tailwind',
+            'content'  => '<p>Trusted HTML</p>',
+        ]);
+        assertTrue(str_contains($html, 'Hello &lt;Sage&gt;'), 'Blade {{ }} must auto-escape HTML');
+        assertTrue(str_contains($html, 'Vite + Tailwind'), 'Blade @include must render partial');
+        assertTrue(str_contains($html, '<p>Trusted HTML</p>'), 'Blade {!! !!} must emit raw HTML');
+    } finally {
+        removeDirRecursive($tmpTheme);
+    }
 });
 
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";

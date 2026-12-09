@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@theme {
+  --color-agy-primary: var(--agy-primary, #1d4ed8);
+  --color-agy-accent: var(--agy-accent, #0ea5e9);
+  --font-agy-sans: var(--agy-font, system-ui, -apple-system, sans-serif);
+  --radius-agy: var(--agy-radius, 10px);
+}
+
+/* Sage utility layer bridge for AGY Builder sections */
+@layer components {
+  .agy-sage-container {
+    margin-inline: auto;
+    max-width: var(--agy-container, 1200px);
+    padding-inline: 1.5rem;
+  }
+}

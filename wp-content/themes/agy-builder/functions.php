@@ -10,8 +10,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/inc/Templates.php';
 require_once __DIR__ . '/inc/Renderer.php';
 require_once __DIR__ . '/inc/RestController.php';
+require_once __DIR__ . '/app/View/Composers/AppComposer.php';
+require_once __DIR__ . '/inc/SageBridge.php';
 
 use AgyBuilder\RestController;
+use AgyBuilder\SageBridge;
 use AgyBuilder\Templates;
 
 add_action('after_setup_theme', static function (): void {
@@ -20,6 +23,7 @@ add_action('after_setup_theme', static function (): void {
     add_theme_support('html5', ['search-form', 'comment-form', 'comment-list', 'gallery', 'caption', 'style', 'script']);
     register_nav_menus([
         'primary' => __('Primary Header Menu', 'agy-builder'),
+        'footer'  => __('Footer Legal Menu', 'agy-builder'),
     ]);
 });
 
@@ -66,6 +70,7 @@ add_action('wp_enqueue_scripts', static function (): void {
     if (agy_builder_is_editor_mode()) {
         wp_enqueue_style('agy-builder-editor', get_template_directory_uri() . '/assets/css/builder-ui.css', ['agy-builder-style'], $ver);
         wp_enqueue_script('agy-builder-app', get_template_directory_uri() . '/assets/js/builder-app.js', [], $ver, true);
+        (new SageBridge())->enqueueViteAssets(true);
 
         $postId        = agy_builder_current_post_id();
         $userTemplates = (array) get_option(RestController::USER_TEMPLATES_OPT, []);
@@ -81,6 +86,7 @@ add_action('wp_enqueue_scripts', static function (): void {
         ]);
     } else {
         wp_enqueue_script('agy-builder-frontend', get_template_directory_uri() . '/assets/js/frontend-widgets.js', [], $ver, true);
+        (new SageBridge())->enqueueViteAssets(false);
     }
 });
 

@@ -24,6 +24,25 @@ This repository is a custom modernized distribution of **WordPress 7.1.5** (*"Ma
   - `POST /wp-json/agy/v1/mcp` — Capability-checked Model Context Protocol (MCP) JSON-RPC 2.0 endpoint.
   - `POST /wp-json/agy/v1/cache/purge` — Tag-based surrogate cache invalidation (`manage_options`).
 
+## Roots.io Stack Integration (Bedrock + Sage + Trellis)
+
+This repository incorporates the [Roots.io](https://roots.io/) modern WordPress stack in **non-destructive dual-mode** so upstream `WordPress/WordPress` core merges remain clean:
+
+- **Bedrock Configuration & Composer (`config/`, `.env.example`, `composer.json`, `wp-includes/agy/Roots/`)**
+  - `wp-config.php` delegates to `config/application.php` and per-environment overrides in `config/environments/{development,staging,production}.php`.
+  - Pure-PHP `EnvLoader` + `BedrockConfig` mirror `vlucas/phpdotenv` and `roots/wp-config` with zero runtime dependencies out-of-the-box, and automatically delegate to Composer packages when `composer install` is run.
+  - `composer.json` declares `"type": "wordpress-core"` and `"provide": { "roots/wordpress-core-implementation": "7.1.5" }` so any Bedrock site can pull WordPress 7.1.5 AGY directly from `https://github.com/okimangelo/wordpress-agy-updated` via Composer VCS (`roots/wordpress-core-installer` -> `web/wp`). See the ready-to-use Bedrock site manifest at `ops/bedrock/composer.json`.
+  - `web/index.php` and `web/wp-config.php` provide a Bedrock-compatible `web/` document-root shim.
+  - `GET /wp-json/agy/v1/health` exposes live `roots` stack telemetry.
+- **Sage Frontend Workflow (`wp-content/themes/agy-builder/`)**
+  - Modern **Vite 6 + Tailwind CSS v4** toolchain (`package.json`, `vite.config.js`, `resources/css/`, `resources/js/`).
+  - `inc/SageBridge.php` automatically switches between Vite HMR (`npm run dev`), hashed production bundles (`npm run build` -> `public/build/manifest.json`), and zero-build static fallback.
+  - Lightweight Blade template compiler (`resources/views/*.blade.php`) with `app/View/Composers/AppComposer.php`.
+- **Trellis-Style Hardened Operations (`ops/trellis/`, `docker-compose.production.yml`)**
+  - Hardened Nginx vhost (`ops/trellis/nginx/wordpress-agy.conf`) blocking `.env`, `config/`, `vendor/`, `xmlrpc.php`, and PHP execution in `uploads/`, plus immutable caching for Sage Vite bundles.
+  - Production PHP 8.4-FPM + OPcache JIT image (`ops/trellis/Dockerfile.fpm`) with bundled Composer 2 and Redis service.
+  - Zero-downtime atomic symlink release deployer (`ops/trellis/deploy.sh`).
+
 ## Running the Test Suite
 
 Requires **PHP 8.3+** (zero external dependencies):

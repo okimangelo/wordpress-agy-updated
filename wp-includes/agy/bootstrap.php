@@ -29,6 +29,7 @@ use WordPress\Agy\Multilingual\LocaleRouter;
 use WordPress\Agy\Multilingual\TranslationGraph;
 use WordPress\Agy\AdminDashboard;
 use WordPress\Agy\RestApi;
+use WordPress\Agy\Roots\BedrockConfig;
 use WordPress\Agy\Security\PackageSigner;
 use WordPress\Agy\Security\SandboxGuard;
 use WordPress\Agy\Updates\AtomicUpdater;
@@ -114,6 +115,7 @@ if (!function_exists('wp_agy')) {
             return $bridge;
         });
 
+        $container->singleton(BedrockConfig::class, BedrockConfig::class);
         $container->singleton(RestApi::class, static fn (ServiceContainer $c): RestApi => new RestApi($c));
         $container->singleton(AdminDashboard::class, static fn (ServiceContainer $c): AdminDashboard => new AdminDashboard($c));
 
@@ -123,6 +125,11 @@ if (!function_exists('wp_agy')) {
 
 // Wire into WordPress core hooks when running inside a WordPress request.
 if (function_exists('add_action')) {
+    // Roots Bedrock DISALLOW_INDEXING parity (blocks search engine indexing in non-production).
+    if (defined('DISALLOW_INDEXING') && constant('DISALLOW_INDEXING') === true && function_exists('add_filter')) {
+        \add_filter('pre_option_blog_public', static fn (): string => '0');
+    }
+
     /** @var AdminDashboard $adminDashboard */
     $adminDashboard = wp_agy()->get(AdminDashboard::class);
     $adminDashboard->register();
@@ -153,8 +160,49 @@ if (function_exists('add_action')) {
                         'posts_per_page' => 25,
                     ]);
                     foreach ($posts as $p) {
-                        $rawSummary = trim(\wp_strip_all_tags((string) ($p->post_excerpt ?: \wp_trim_words((string) $p->post_content, 18))));
-                        $entries[]  = [
+                        $rawContent = (string) ($p->post_excerpt ?: $p->post_content);
+                        if (function_exists('strip_shortcodes')) {
+                            $rawContent = \strip_shortcodes($rawContent);
+                        }
+                        // Also strip any unregistered/inactive legacy [shortcode] tags and JS fallback notices
+                        $rawContent = (string) preg_replace('/\[\/?[a-zA-Z0-9_-]+(?:\s[^\]]*)?\]/', ' ', $rawContent);
+                        $rawContent = (string) preg_replace('/Notice:\s*JavaScript is required for this content\.?/i', '', $rawContent);
+                        $rawSummary = trim(\wp_strip_all_tags($rawContent));
+                        $rawSummary = (string) preg_replace('/\s+/', ' ', $rawSummary);
+
+                        // Fallback to clean text extracted from _agy_builder_layout if post_content was shortcode-only
+                        if ($rawSummary === '' && function_exists('get_post_meta')) {
+                            $layoutRaw = \get_post_meta($p->ID, '_agy_builder_layout', true);
+                            $layoutArr = is_string($layoutRaw) ? json_decode($layoutRaw, true) : (is_array($layoutRaw) ? $layoutRaw : null);
+                            if (is_array($layoutArr) && !empty($layoutArr['sections'])) {
+                                $snippets = [];
+                                foreach ((array) $layoutArr['sections'] as $sec) {
+                                    foreach ((array) ($sec['columns'] ?? []) as $col) {
+                                        foreach ((array) ($col['widgets'] ?? []) as $w) {
+                                            $ws = (array) ($w['settings'] ?? []);
+                                            foreach (['title', 'text', 'subtitle'] as $fk) {
+                                                if (!empty($ws[$fk]) && is_string($ws[$fk])) {
+                                                    $clean = trim((string) preg_replace('/\[\/?[a-zA-Z0-9_-]+(?:\s[^\]]*)?\]/', '', \wp_strip_all_tags($ws[$fk])));
+                                                    if ($clean !== '') {
+                                                        $snippets[] = $clean;
+                                                    }
+                                                }
+                                            }
+                                            if (count($snippets) >= 3) {
+                                                break 3;
+                                            }
+                                        }
+                                    }
+                                }
+                                $rawSummary = trim(implode(' — ', $snippets));
+                            }
+                        }
+
+                        if ($rawSummary !== '' && function_exists('wp_trim_words')) {
+                            $rawSummary = \wp_trim_words($rawSummary, 18);
+                        }
+
+                        $entries[] = [
                             'title'   => html_entity_decode((string) \get_the_title($p), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
                             'url'     => (string) \get_permalink($p),
                             'summary' => html_entity_decode($rawSummary, ENT_QUOTES | ENT_HTML5, 'UTF-8'),

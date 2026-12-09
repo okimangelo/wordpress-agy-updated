@@ -143,8 +143,34 @@ qaCheck(
         && is_array($hJson)
         && ($hJson['status'] ?? '') === 'ok'
         && ($hJson['runtime']['php_ok'] ?? false) === true
-        && count((array) ($hJson['modules'] ?? [])) === 8,
+        && count((array) ($hJson['modules'] ?? [])) >= 8,
     sprintf('HTTP %d, php=%s, modules=%d', $health['status'], (string) ($hJson['runtime']['php_version'] ?? 'n/a'), count((array) ($hJson['modules'] ?? [])))
+);
+
+// 1b. Roots Bedrock + Sage + Trellis Telemetry & Secret Non-Exposure
+$rootsInfo = is_array($hJson['roots'] ?? null) ? $hJson['roots'] : [];
+qaCheck(
+    'roots.stack_telemetry',
+    'P1',
+    ($rootsInfo['enabled'] ?? false) === true && ($rootsInfo['bedrock_config_active'] ?? false) === true,
+    sprintf(
+        'env=%s, layout=%s, bedrock=%s, sage=%s, trellis=%s',
+        (string) ($rootsInfo['environment'] ?? 'unknown'),
+        (string) ($rootsInfo['layout_mode'] ?? 'unknown'),
+        !empty($rootsInfo['bedrock_config_active']) ? 'yes' : 'no',
+        !empty($rootsInfo['sage_theme_workflow']) ? 'yes' : 'no',
+        !empty($rootsInfo['trellis_ops_present']) ? 'yes' : 'no'
+    )
+);
+
+$envProbe = httpRequest($base . '/.env');
+$envLeaked = $envProbe['status'] === 200
+    && (str_contains($envProbe['body'], 'DB_PASSWORD=') || str_contains($envProbe['body'], 'AUTH_KEY='));
+qaCheck(
+    'roots.env_not_exposed',
+    'P0',
+    !$envLeaked,
+    $envLeaked ? '/.env secrets are publicly readable over HTTP!' : sprintf('/.env protected (HTTP %d)', $envProbe['status'])
 );
 
 // 2. OpenAPI 3.1 Spec

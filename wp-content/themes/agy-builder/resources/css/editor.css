@@ -1,0 +1,6 @@
+@import "tailwindcss";
+
+/* Editor-specific Sage styles for AGY Builder & Block Editor parity */
+.agy-builder-shell {
+  font-family: var(--agy-font, system-ui, -apple-system, sans-serif);
+}

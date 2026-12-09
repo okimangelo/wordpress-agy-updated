@@ -20,6 +20,7 @@ use WordPress\Agy\Data\SqlSchemaCompiler;
 use WordPress\Agy\Hooks\TypedHookRegistry;
 use WordPress\Agy\Multilingual\LocaleRouter;
 use WordPress\Agy\Multilingual\TranslationGraph;
+use WordPress\Agy\Roots\BedrockConfig;
 use WordPress\Agy\Runtime\RuntimeRequirements;
 use WordPress\Agy\Security\PackageSigner;
 use WordPress\Agy\Security\SandboxGuard;
@@ -110,11 +111,14 @@ final class RestApi
     {
         /** @var SandboxGuard $sandbox */
         $sandbox = $this->container->get(SandboxGuard::class);
+        /** @var BedrockConfig $bedrock */
+        $bedrock = $this->container->get(BedrockConfig::class);
 
         return [
             'status'       => RuntimeRequirements::meetsMinimumPhp() ? 'ok' : 'degraded',
             'runtime'      => RuntimeRequirements::telemetry(),
             'sandbox_mode' => $sandbox->getMode(),
+            'roots'        => $bedrock->telemetry(),
             'modules'      => [
                 'security_sandboxing',
                 'structured_content_tables',

@@ -44,6 +44,8 @@ final class Renderer
         $bg       = preg_replace('/[^a-z0-9_-]/i', '', (string) ($settings['bg'] ?? 'surface'));
         $padding  = esc_attr((string) ($settings['padding'] ?? '64px 24px'));
         $maxWidth = esc_attr((string) ($settings['maxWidth'] ?? '1140px'));
+        $anchor   = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($settings['anchor'] ?? ''));
+        $idAttr   = $anchor !== '' ? sprintf(' id="%s"', esc_attr($anchor)) : '';
         $columns  = is_array($section['columns'] ?? null) ? $section['columns'] : [];
 
         $colTemplate = [];
@@ -54,7 +56,8 @@ final class Renderer
         $gridCols = $colTemplate !== [] ? implode(' ', $colTemplate) : '1fr';
 
         $out  = sprintf(
-            '<section class="agy-section agy-bg-%s" data-agy-section="%s" style="--agy-sec-pad:%s;--agy-sec-max:%s;">',
+            '<section%s class="agy-section agy-bg-%s" data-agy-section="%s" style="--agy-sec-pad:%s;--agy-sec-max:%s;">',
+            $idAttr,
             esc_attr($bg),
             $id,
             $padding,
@@ -71,7 +74,7 @@ final class Renderer
             $out    .= sprintf('<div class="agy-column" data-agy-column="%s">', $colId);
             foreach ($widgets as $widget) {
                 if (is_array($widget)) {
-                    $out .= self::renderWidget($widget);
+                    $out .= self::renderWidget($widget, $bg);
                 }
             }
             $out .= '</div>';
@@ -84,7 +87,7 @@ final class Renderer
     /**
      * @param array<string, mixed> $widget
      */
-    private static function renderWidget(array $widget): string
+    private static function renderWidget(array $widget, string $sectionBg = 'surface'): string
     {
         $id    = esc_attr((string) ($widget['id'] ?? 'w'));
         $type  = (string) ($widget['type'] ?? 'text');
@@ -110,7 +113,7 @@ final class Renderer
             : '';
 
         $inner = match ($type) {
-            'heading'        => self::widgetHeading($s),
+            'heading'        => self::widgetHeading($s, $sectionBg),
             'text'           => self::widgetText($s),
             'button'         => self::widgetButton($s),
             'image'          => self::widgetImage($s),
@@ -139,12 +142,18 @@ final class Renderer
     }
 
     /** @param array<string, mixed> $s */
-    private static function widgetHeading(array $s): string
+    private static function widgetHeading(array $s, string $sectionBg = 'surface'): string
     {
         $allowedTags = ['h1', 'h2', 'h3', 'h4'];
         $tag         = in_array($s['tag'] ?? 'h2', $allowedTags, true) ? (string) $s['tag'] : 'h2';
         $align       = in_array($s['align'] ?? 'left', ['left', 'center', 'right'], true) ? (string) $s['align'] : 'left';
-        $color       = !empty($s['color']) ? 'color:' . esc_attr((string) $s['color']) . ';' : '';
+        $rawColor    = trim((string) ($s['color'] ?? ''));
+
+        // Enforce WCAG AA contrast: strip near-white colors on light sections & near-black on dark sections
+        if ($rawColor !== '' && self::hasPoorContrast($rawColor, $sectionBg === 'dark')) {
+            $rawColor = '';
+        }
+        $color = $rawColor !== '' ? 'color:' . esc_attr($rawColor) . ';' : '';
 
         return sprintf(
             '<%1$s class="agy-heading agy-align-%2$s" style="%3$s">%4$s</%1$s>',
@@ -155,15 +164,68 @@ final class Renderer
         );
     }
 
+    private static function hasPoorContrast(string $hex, bool $darkBg): bool
+    {
+        $clean = ltrim(trim($hex), '#');
+        if (strlen($clean) === 3) {
+            $clean = $clean[0] . $clean[0] . $clean[1] . $clean[1] . $clean[2] . $clean[2];
+        }
+        if (strlen($clean) !== 6 || !ctype_xdigit($clean)) {
+            return false;
+        }
+        $r   = hexdec(substr($clean, 0, 2));
+        $g   = hexdec(substr($clean, 2, 2));
+        $b   = hexdec(substr($clean, 4, 2));
+        $lum = (0.299 * $r + 0.587 * $g + 0.114 * $b) / 255.0;
+        return $darkBg ? ($lum < 0.25) : ($lum > 0.65);
+    }
+
     /** @param array<string, mixed> $s */
     private static function widgetText(array $s): string
     {
         $align = in_array($s['align'] ?? 'left', ['left', 'center', 'right'], true) ? (string) $s['align'] : 'left';
-        return sprintf(
-            '<div class="agy-text agy-align-%s"><p>%s</p></div>',
-            $align,
-            nl2br(esc_html((string) ($s['text'] ?? 'Add your content here.')))
+        $raw   = (string) ($s['text'] ?? 'Add your content here.');
+
+        // Execute registered active WordPress shortcodes safely; strip any unregistered legacy [shortcodes]
+        if (str_contains($raw, '[') && function_exists('do_shortcode') && function_exists('shortcode_exists')) {
+            $hasRegistered = false;
+            if (preg_match_all('/\[([a-zA-Z0-9_-]+)/', $raw, $matches)) {
+                foreach (array_unique($matches[1]) as $tag) {
+                    if (shortcode_exists($tag)) {
+                        $hasRegistered = true;
+                        break;
+                    }
+                }
+            }
+            if ($hasRegistered) {
+                $rendered = do_shortcode($raw);
+                $rendered = (string) preg_replace('/\[\/?[a-zA-Z0-9_-]+(?:\s[^\]]*)?\]/', '', $rendered);
+                return sprintf('<div class="agy-text agy-align-%s">%s</div>', $align, $rendered);
+            }
+            $raw = trim((string) preg_replace('/\[\/?[a-zA-Z0-9_-]+(?:\s[^\]]*)?\]/', '', $raw));
+        }
+
+        $safe = nl2br(esc_html($raw));
+        // Auto-link emails (mailto:) and phone numbers (tel:) for improved UX/accessibility
+        $safe = (string) preg_replace(
+            '/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/',
+            '<a href="mailto:$1">$1</a>',
+            $safe
         );
+        $safe = (string) preg_replace_callback(
+            '/(?<!["\'>\d])(\+?\d[\d\s().-]{7,18}\d)(?!\d)/',
+            static function (array $m): string {
+                $display = $m[1];
+                $digits  = preg_replace('/[^\d+]/', '', $display) ?? '';
+                if (strlen(ltrim($digits, '+')) < 7 || strlen(ltrim($digits, '+')) > 15) {
+                    return $display;
+                }
+                return sprintf('<a href="tel:%s">%s</a>', esc_attr($digits), $display);
+            },
+            $safe
+        );
+
+        return sprintf('<div class="agy-text agy-align-%s"><p>%s</p></div>', $align, $safe);
     }
 
     /** @param array<string, mixed> $s */
@@ -242,7 +304,15 @@ final class Renderer
                 continue;
             }
             $out .= '<article class="agy-feature-card">';
-            $out .= sprintf('<div class="agy-feature-icon">%s</div>', esc_html((string) ($item['icon'] ?? '✦')));
+            if (!empty($item['image'])) {
+                $out .= sprintf(
+                    '<img class="agy-feature-avatar" src="%s" alt="%s" loading="lazy" />',
+                    esc_url((string) $item['image']),
+                    esc_attr((string) ($item['title'] ?? ''))
+                );
+            } else {
+                $out .= sprintf('<div class="agy-feature-icon">%s</div>', esc_html((string) ($item['icon'] ?? '✦')));
+            }
             $out .= sprintf('<h3>%s</h3>', esc_html((string) ($item['title'] ?? 'Feature')));
             $out .= sprintf('<p>%s</p>', esc_html((string) ($item['text'] ?? '')));
             $out .= '</article>';
@@ -404,23 +474,30 @@ final class Renderer
     private static function widgetContactForm(array $s, string $widgetId): string
     {
         $title       = esc_html((string) ($s['title'] ?? 'Send us a message'));
+        $subtitle    = trim((string) ($s['subtitle'] ?? ''));
         $submitLabel = esc_html((string) ($s['submitLabel'] ?? 'Send Message'));
+        $formId      = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($s['formId'] ?? '')) ?: $widgetId;
+        $anchor      = preg_replace('/[^a-zA-Z0-9_-]/', '', (string) ($s['anchor'] ?? ''));
+        $idAttr      = $anchor !== '' ? sprintf(' id="%s"', esc_attr($anchor)) : '';
         $endpoint    = esc_url(function_exists('rest_url') ? rest_url(RestController::NAMESPACE . '/form-submit') : '/wp-json/agy-builder/v1/form-submit');
+        $subHtml     = $subtitle !== '' ? sprintf('<p class="agy-form-subtitle">%s</p>', esc_html($subtitle)) : '';
 
         return sprintf(
-            '<form class="agy-contact-form" data-agy-form="%1$s" action="%2$s" method="post">' .
-            '<h3>%3$s</h3>' .
-            '<input type="hidden" name="form_id" value="%1$s" />' .
+            '<form%1$s class="agy-contact-form" data-agy-form="%2$s" action="%3$s" method="post">' .
+            '<h3>%4$s</h3>%5$s' .
+            '<input type="hidden" name="form_id" value="%2$s" />' .
             '<input type="text" name="website_hp" value="" tabindex="-1" autocomplete="off" style="display:none;" aria-hidden="true" />' .
             '<div class="agy-form-row"><label>Name<input type="text" name="name" required placeholder="Your name" /></label>' .
             '<label>Email<input type="email" name="email" required placeholder="you@example.com" /></label></div>' .
             '<label>Message<textarea name="message" rows="4" required placeholder="How can we help?"></textarea></label>' .
-            '<button type="submit" class="agy-btn agy-btn-solid">%4$s</button>' .
+            '<button type="submit" class="agy-btn agy-btn-solid">%6$s</button>' .
             '<p class="agy-form-status" role="status" aria-live="polite"></p>' .
             '</form>',
-            esc_attr($widgetId),
+            $idAttr,
+            esc_attr($formId),
             $endpoint,
             $title,
+            $subHtml,
             $submitLabel
         );
     }

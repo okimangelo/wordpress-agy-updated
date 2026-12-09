@@ -1,0 +1,19 @@
+FROM php:8.4-fpm-bookworm
+
+# Install PHP extensions required by WordPress 7.1.5 AGY + Roots stack
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libzip-dev \
+        libsqlite3-dev \
+        libsodium-dev \
+        unzip \
+        git \
+    && docker-php-ext-install -j"$(nproc)" mysqli pdo_mysql pdo_sqlite zip opcache \
+    && rm -rf /var/lib/apt/lists/*
+
+# Bundle Composer 2 for Bedrock dependency management
+COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
+
+# Production PHP tuning
+COPY ops/trellis/php/php-production.ini /usr/local/etc/php/conf.d/99-wordpress-agy.ini
+
+WORKDIR /var/www/html

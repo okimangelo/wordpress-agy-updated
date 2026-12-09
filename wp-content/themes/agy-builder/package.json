@@ -1,0 +1,17 @@
+{
+  "name": "agy-builder-sage",
+  "private": true,
+  "version": "1.2.0",
+  "type": "module",
+  "description": "AGY Builder theme with Roots Sage 11-inspired Vite + Tailwind CSS v4 + Blade view workflow.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.0",
+    "tailwindcss": "^4.1.0",
+    "vite": "^6.3.0"
+  }
+}

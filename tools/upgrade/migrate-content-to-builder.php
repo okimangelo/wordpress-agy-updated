@@ -38,6 +38,32 @@ final class LegacyContentConverter
     /** @var list<string> */
     private array $fallbackModules = [];
 
+    /** @var array<string, mixed> Map of Beaver Builder global template_id => raw _fl_builder_data */
+    private array $beaverTemplates = [];
+
+    /** @var array<string, string> Map of external form ID => human title (e.g. Ninja Forms) */
+    private array $formTitles = [];
+
+    /** @var ?callable(array<string, mixed>): list<array{title: string, text: string, image?: string, icon?: string}> */
+    private $postQueryResolver = null;
+
+    /**
+     * Configure optional WordPress context resolvers (global saved templates, Ninja Forms titles, CPT post queries).
+     *
+     * @param array<string, mixed>  $beaverTemplates Map of _fl_builder_template_id => _fl_builder_data
+     * @param array<string, string> $formTitles      Map of form ID => title
+     * @param ?callable             $postQueryResolver Callback receiving module settings and returning feature-grid items
+     */
+    public function setWordPressContext(
+        array $beaverTemplates = [],
+        array $formTitles = [],
+        ?callable $postQueryResolver = null,
+    ): void {
+        $this->beaverTemplates   = $beaverTemplates;
+        $this->formTitles        = $formTitles;
+        $this->postQueryResolver = $postQueryResolver;
+    }
+
     /**
      * Convert a legacy WordPress post (with optional _fl_builder_data or _elementor_data)
      * into clean AGY Builder layout JSON (_agy_builder_layout).
@@ -62,6 +88,7 @@ final class LegacyContentConverter
         // 1. Beaver Builder + UABB + PowerPack (_fl_builder_data)
         $flNodes = $this->normalizeBeaverData($beaverBuilderData);
         if ($flNodes !== []) {
+            $flNodes  = $this->expandBeaverTemplates($flNodes);
             $sections = $this->convertBeaverBuilderTree($flNodes);
             if ($sections !== []) {
                 $addons = array_values(array_unique($this->detectedAddons));
@@ -162,6 +189,91 @@ final class LegacyContentConverter
     }
 
     /**
+     * Recursively expand Beaver Builder global saved rows/columns/modules referencing a template_id.
+     *
+     * @param array<string, array<string, mixed>> $nodes
+     * @return array<string, array<string, mixed>>
+     */
+    private function expandBeaverTemplates(array $nodes, int $depth = 0): array
+    {
+        if ($depth >= 3 || $this->beaverTemplates === []) {
+            return $nodes;
+        }
+
+        // Index existing children so we only expand placeholder nodes with no inline children
+        $hasChildren = [];
+        foreach ($nodes as $n) {
+            if ($n['parent'] !== null) {
+                $hasChildren[$n['parent']] = true;
+            }
+        }
+
+        $expanded = $nodes;
+        $counter  = 0;
+
+        foreach ($nodes as $nodeId => $node) {
+            $tplId = trim((string) ($node['template_id'] ?? ''));
+            if ($tplId === '' || !isset($this->beaverTemplates[$tplId])) {
+                continue;
+            }
+            if (($node['type'] === 'row' || $node['type'] === 'column-group' || $node['type'] === 'column') && !empty($hasChildren[$nodeId])) {
+                continue;
+            }
+
+            $tplNodes = $this->normalizeBeaverData($this->beaverTemplates[$tplId]);
+            if ($tplNodes === []) {
+                continue;
+            }
+            $tplNodes = $this->expandBeaverTemplates($tplNodes, $depth + 1);
+
+            $counter++;
+            $prefix     = "tpl{$depth}_{$counter}_";
+            $tplRootId  = trim((string) ($node['template_node_id'] ?? ''));
+            $rootSource = $tplRootId !== '' && isset($tplNodes[$tplRootId]) ? $tplNodes[$tplRootId] : null;
+
+            if ($rootSource === null) {
+                foreach ($tplNodes as $tn) {
+                    if ($tn['type'] === $node['type'] && $tn['parent'] === null) {
+                        $rootSource = $tn;
+                        $tplRootId  = $tn['node'];
+                        break;
+                    }
+                }
+            }
+
+            if ($node['type'] === 'module' && $rootSource !== null) {
+                // Global saved module: merge template module settings into the placeholder node
+                $expanded[$nodeId]['settings'] = array_merge($rootSource['settings'], $node['settings']);
+                continue;
+            }
+
+            if ($rootSource !== null) {
+                // Merge template root settings (keeping placeholder row's position/parent/id/bg overrides)
+                $mergedSettings = $rootSource['settings'];
+                foreach ($node['settings'] as $sk => $sv) {
+                    if ($sv !== '' && $sv !== null && $sv !== 'none') {
+                        $mergedSettings[$sk] = $sv;
+                    }
+                }
+                $expanded[$nodeId]['settings'] = $mergedSettings;
+
+                // Attach all descendant nodes of the template root under the placeholder nodeId
+                foreach ($tplNodes as $tnId => $tn) {
+                    if ($tnId === $tplRootId) {
+                        continue;
+                    }
+                    $newId             = $prefix . $tnId;
+                    $tn['node']        = $newId;
+                    $tn['parent']      = ($tn['parent'] === $tplRootId) ? $nodeId : ($tn['parent'] !== null ? $prefix . $tn['parent'] : $nodeId);
+                    $expanded[$newId]  = $tn;
+                }
+            }
+        }
+
+        return $expanded;
+    }
+
+    /**
      * Convert a Beaver Builder node graph (row -> column-group -> column -> module)
      * into AGY Builder sections/columns/widgets.
      *
@@ -228,10 +340,27 @@ final class LegacyContentConverter
                     continue;
                 }
 
+                $secSettings = $this->mapBeaverRowSettings($rowSettings, count($sections));
+                $isDarkSec   = ($secSettings['bg'] ?? 'surface') === 'dark';
+
+                // Enforce WCAG AA heading contrast on every migrated section
+                foreach ($columns as &$colRef) {
+                    foreach ($colRef['widgets'] as &$wRef) {
+                        if (($wRef['type'] ?? '') === 'heading' && !empty($wRef['settings']['color'])) {
+                            $c = (string) $wRef['settings']['color'];
+                            if ((!$isDarkSec && $this->isLightHex($c)) || ($isDarkSec && $this->isDarkHex($c))) {
+                                $wRef['settings']['color'] = '';
+                            }
+                        }
+                    }
+                    unset($wRef);
+                }
+                unset($colRef);
+
                 $sections[] = [
                     'id'       => $this->uid('sec'),
                     'label'    => $this->deriveBeaverRowLabel($rowSettings, $rowIndex + 1, $cgIdx),
-                    'settings' => $this->mapBeaverRowSettings($rowSettings, count($sections)),
+                    'settings' => $secSettings,
                     'columns'  => $columns,
                 ];
             }
@@ -284,12 +413,17 @@ final class LegacyContentConverter
 
         $style = $this->extractBeaverModuleStyle($s);
 
-        // --- Headings (Core BB, UABB, PowerPack) ---
-        if (in_array($slug, ['heading', 'uabb-heading', 'pp-heading', 'pp-fancy-heading'], true)) {
-            $title = $this->cleanText((string) ($s['heading'] ?? $s['heading_title'] ?? $s['title'] ?? 'Heading'));
-            $tag   = strtolower((string) ($s['tag'] ?? $s['heading_tag'] ?? 'h2'));
-            $align = $this->normalizeAlign((string) ($s['alignment'] ?? $s['heading_alignment'] ?? $s['align'] ?? 'left'));
-            $color = $this->normalizeHex((string) ($s['color'] ?? $s['heading_color'] ?? ''));
+        // --- Headings (Core BB, UABB, PowerPack, Dual-Color Heading) ---
+        if (in_array($slug, ['heading', 'uabb-heading', 'pp-heading', 'pp-fancy-heading', 'dual-color-heading', 'uabb-dual-color-heading'], true)) {
+            $dualFirst  = trim((string) ($s['first_heading_text'] ?? ''));
+            $dualSecond = trim((string) ($s['second_heading_text'] ?? ''));
+            $rawTitle   = ($dualFirst !== '' || $dualSecond !== '')
+                ? trim($dualFirst . ' ' . $dualSecond)
+                : (string) ($s['heading'] ?? $s['heading_title'] ?? $s['title'] ?? 'Heading');
+            $title = $this->cleanText($rawTitle);
+            $tag   = strtolower((string) ($s['tag'] ?? $s['heading_tag'] ?? $s['dual_tag_selection'] ?? 'h2'));
+            $align = $this->normalizeAlign((string) ($s['alignment'] ?? $s['heading_alignment'] ?? $s['dual_color_alignment'] ?? $s['align'] ?? 'left'));
+            $color = $this->normalizeHex((string) ($s['color'] ?? $s['heading_color'] ?? $s['first_heading_color'] ?? ''));
 
             $out = [[
                 'id'       => $this->uid('w'),
@@ -609,21 +743,92 @@ final class LegacyContentConverter
             ]];
         }
 
-        // --- Contact Forms (Core BB, UABB, PowerPack) ---
-        if (in_array($slug, ['contact-form', 'uabb-contact-form', 'uabb-contact-form7', 'uabb-wpforms', 'pp-contact-form', 'pp-contact-form-7', 'pp-wpforms', 'pp-gravity-form'], true)) {
+        // --- Contact Forms (Core BB, UABB, PowerPack, Ninja Forms) ---
+        if (in_array($slug, ['contact-form', 'uabb-contact-form', 'uabb-contact-form7', 'uabb-wpforms', 'uabb-ninja-form', 'pp-contact-form', 'pp-contact-form-7', 'pp-wpforms', 'pp-gravity-form', 'pp-ninja-form', 'ninja-form'], true)) {
+            $nfId        = trim((string) ($s['select_form_field'] ?? $s['form_id'] ?? ''));
+            $resolvedTit = ($nfId !== '' && isset($this->formTitles[$nfId])) ? $this->formTitles[$nfId] : '';
+            $customTitle = $this->cleanText((string) ($s['custom_title'] ?? $s['form_title'] ?? ''));
+            $title       = $resolvedTit !== '' ? $resolvedTit : ($customTitle !== '' ? $customTitle : 'Contact Us');
+            if ($customTitle !== '' && $resolvedTit !== '' && stripos($resolvedTit, $customTitle) === false && strlen($customTitle) > 4) {
+                $title = $resolvedTit;
+            }
+            $formIdSlug = strtolower((string) preg_replace('/[^a-z0-9]+/i', '-', $title));
+            $formIdSlug = trim($formIdSlug, '-') ?: 'contact-form';
+
             return [[
                 'id'       => $this->uid('w'),
                 'type'     => 'contact-form',
                 'settings' => [
-                    'title'       => $this->cleanText((string) ($s['form_title'] ?? $s['custom_title'] ?? 'Contact Us')),
-                    'submitLabel' => $this->cleanText((string) ($s['btn_text'] ?? $s['button_text'] ?? 'Send Message')),
+                    'title'       => $title,
+                    'submitLabel' => $this->cleanText((string) ($s['btn_text'] ?? $s['button_text'] ?? 'Send Inquiry')),
+                    'formId'      => $formIdSlug,
                 ],
                 'style'    => $style,
             ]];
         }
 
+        // --- Maps (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['map', 'uabb-google-map', 'pp-google-map'], true)) {
+            $address = $this->cleanText((string) ($s['address'] ?? $s['map_address'] ?? ''));
+            if ($address === '') {
+                return [];
+            }
+            $mapsUrl = 'https://www.google.com/maps/search/?api=1&query=' . rawurlencode($address);
+            return [
+                [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'heading',
+                    'settings' => ['text' => 'Our Location', 'tag' => 'h3', 'align' => 'left', 'color' => ''],
+                ],
+                [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'text',
+                    'settings' => ['text' => $address, 'align' => 'left'],
+                ],
+                [
+                    'id'       => $this->uid('w'),
+                    'type'     => 'button',
+                    'settings' => ['label' => 'View on Google Maps', 'url' => $mapsUrl, 'style' => 'outline', 'align' => 'left'],
+                ],
+            ];
+        }
+
+        // --- CPT / Blog Posts Grids (Core BB, UABB, PowerPack) ---
+        if (in_array($slug, ['blog-posts', 'post-grid', 'pp-content-grid', 'uabb-blog-posts'], true)) {
+            if (is_callable($this->postQueryResolver)) {
+                $items = ($this->postQueryResolver)($s);
+                if (is_array($items) && $items !== []) {
+                    return [[
+                        'id'       => $this->uid('w'),
+                        'type'     => 'feature-grid',
+                        'settings' => [
+                            'columns' => min(4, max(2, count($items))),
+                            'items'   => $items,
+                        ],
+                        'style'    => $style,
+                    ]];
+                }
+            }
+        }
+
+        // --- Icons & Social Share ---
+        if ($slug === 'icon') {
+            $txt = $this->cleanText((string) ($s['text'] ?? ''));
+            if ($txt === '') {
+                return [];
+            }
+            return [[
+                'id'       => $this->uid('w'),
+                'type'     => 'text',
+                'settings' => ['text' => $txt, 'align' => $this->normalizeAlign((string) ($s['align'] ?? 'left'))],
+            ]];
+        }
+        if (in_array($slug, ['uabb-social-share', 'pp-social-icons'], true)) {
+            return [];
+        }
+
         // --- Spacers & Dividers (Core BB, UABB, PowerPack) ---
-        if (in_array($slug, ['separator', 'uabb-separator', 'spacer-gap', 'pp-spacer', 'pp-divider', 'pp-line-separator'], true)) {
+        if (in_array($slug, ['separator', 'uabb-separator', 'advanced-separator', 'uabb-advanced-separator', 'spacer-gap', 'pp-spacer', 'pp-divider', 'pp-line-separator'], true)) {
             $height = (int) ($s['desktop_space'] ?? $s['spacer_height'] ?? $s['height'] ?? 32);
             return [[
                 'id'       => $this->uid('w'),
@@ -690,6 +895,8 @@ final class LegacyContentConverter
 
         if ($bgType === 'gradient') {
             $bg = 'gradient';
+        } elseif (in_array($bgType, ['photo', 'slideshow', 'parallax', 'video'], true)) {
+            $bg = 'dark';
         } elseif ($bgColor !== '' && $this->isDarkHex($bgColor)) {
             $bg = 'dark';
         }
@@ -697,12 +904,17 @@ final class LegacyContentConverter
         $padTop = isset($s['padding_top']) && is_numeric($s['padding_top']) ? (int) $s['padding_top'] : 64;
         $padBot = isset($s['padding_bottom']) && is_numeric($s['padding_bottom']) ? (int) $s['padding_bottom'] : 64;
         $maxW   = isset($s['max_content_width']) && is_numeric($s['max_content_width']) ? (int) $s['max_content_width'] . 'px' : '1140px';
+        $anchor = preg_replace('/[^a-zA-Z0-9_-]/', '', trim((string) ($s['id'] ?? ''))) ?? '';
 
-        return [
+        $out = [
             'bg'       => $bg,
             'padding'  => "{$padTop}px 24px {$padBot}px 24px",
             'maxWidth' => $maxW,
         ];
+        if ($anchor !== '') {
+            $out['anchor'] = $anchor;
+        }
+        return $out;
     }
 
     /**
@@ -1078,6 +1290,22 @@ final class LegacyContentConverter
         return $lum < 0.35;
     }
 
+    private function isLightHex(string $hex): bool
+    {
+        $h = ltrim($hex, '#');
+        if (strlen($h) === 3) {
+            $h = $h[0] . $h[0] . $h[1] . $h[1] . $h[2] . $h[2];
+        }
+        if (strlen($h) !== 6 || !ctype_xdigit($h)) {
+            return false;
+        }
+        $r   = hexdec(substr($h, 0, 2));
+        $g   = hexdec(substr($h, 2, 2));
+        $b   = hexdec(substr($h, 4, 2));
+        $lum = (0.299 * $r + 0.587 * $g + 0.114 * $b) / 255;
+        return $lum > 0.65;
+    }
+
     private function cleanText(string $raw): string
     {
         $plain = html_entity_decode(strip_tags($raw), ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -1220,6 +1448,80 @@ if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''))
     $_SERVER['HTTP_HOST']   = $_SERVER['HTTP_HOST'] ?? 'localhost';
     $_SERVER['REQUEST_URI'] = '/';
     require_once $wpPath . '/wp-load.php';
+
+    global $wpdb;
+
+    // Preload Beaver Builder global saved templates (fl-builder-template) keyed by _fl_builder_template_id
+    $bbTemplates = [];
+    $tplPosts    = \get_posts([
+        'post_type'      => 'fl-builder-template',
+        'post_status'    => 'publish',
+        'posts_per_page' => -1,
+    ]);
+    foreach ($tplPosts as $tp) {
+        $globalId = trim((string) \get_post_meta($tp->ID, '_fl_builder_template_id', true));
+        $tplData  = \get_post_meta($tp->ID, '_fl_builder_data', true);
+        if ($globalId !== '' && !empty($tplData)) {
+            $bbTemplates[$globalId] = $tplData;
+        }
+    }
+
+    // Preload Ninja Forms titles if wp_nf3_forms table exists
+    $formTitles = [];
+    $nfTable    = $wpdb->prefix . 'nf3_forms';
+    if ($wpdb->get_var($wpdb->prepare('SHOW TABLES LIKE %s', $nfTable)) === $nfTable) {
+        $nfRows = $wpdb->get_results("SELECT id, title FROM {$nfTable}", ARRAY_A);
+        if (is_array($nfRows)) {
+            foreach ($nfRows as $nfRow) {
+                $formTitles[(string) $nfRow['id']] = (string) $nfRow['title'];
+            }
+        }
+    }
+
+    // Resolve CPT blog-posts grids (e.g., team_member grouped by category)
+    $postQueryResolver = static function (array $modSettings): array {
+        $pt = sanitize_key((string) ($modSettings['post_type'] ?? 'post'));
+        if ($pt === '' || !post_type_exists($pt)) {
+            return [];
+        }
+        $args = [
+            'post_type'      => $pt,
+            'post_status'    => 'publish',
+            'posts_per_page' => max(1, min(50, (int) ($modSettings['posts_per_page'] ?? 24))),
+            'orderby'        => 'menu_order title',
+            'order'          => 'ASC',
+        ];
+        $taxKey = "tax_{$pt}_category";
+        $rawCat = trim((string) ($modSettings[$taxKey] ?? $modSettings['tax_post_category'] ?? ''));
+        if ($rawCat !== '') {
+            $catIds = array_values(array_filter(array_map('intval', explode(',', $rawCat))));
+            if ($catIds !== []) {
+                $args['category__in'] = $catIds;
+            }
+        }
+        $queried = \get_posts($args);
+        $items   = [];
+        foreach ($queried as $qp) {
+            $role    = trim((string) \get_post_meta($qp->ID, 'job_title', true));
+            $excerpt = trim(\wp_strip_all_tags((string) ($qp->post_excerpt ?: $qp->post_content)));
+            $terms   = \wp_get_post_terms($qp->ID, 'category', ['fields' => 'names']);
+            $catName = (is_array($terms) && $terms !== []) ? (string) $terms[0] : '';
+            $desc    = $role !== '' ? $role : ($excerpt !== '' ? \wp_trim_words($excerpt, 18) : $catName);
+            $imgUrl  = (string) (\get_the_post_thumbnail_url($qp->ID, 'medium') ?: '');
+            $item    = [
+                'icon'  => '👤',
+                'title' => html_entity_decode((string) \get_the_title($qp), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
+                'text'  => $desc,
+            ];
+            if ($imgUrl !== '') {
+                $item['image'] = $imgUrl;
+            }
+            $items[] = $item;
+        }
+        return $items;
+    };
+
+    $converter->setWordPressContext($bbTemplates, $formTitles, $postQueryResolver);
 
     $posts   = \get_posts(['post_type' => ['page', 'post'], 'post_status' => 'publish', 'posts_per_page' => -1]);
     $summary = [];
