@@ -97,16 +97,58 @@ final class RestController
     public static function defaultGlobals(): array
     {
         return [
-            'primaryColor'   => '#4f46e5',
-            'accentColor'    => '#0ea5e9',
-            'fontFamily'     => 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
-            'borderRadius'   => 12,
-            'containerMax'   => 1140,
-            'colorScheme'    => 'light dark',
-            'brandName'      => '',
-            'headerCtaLabel' => '✦ Visual Builder',
-            'footerText'     => 'Powered by WordPress 7.1.5 + AGY Builder',
-            'customCss'      => '',
+            // General — Layout & Colors
+            'primaryColor'         => '#4f46e5',
+            'accentColor'          => '#0ea5e9',
+            'fontFamily'           => 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+            'borderRadius'         => 12,
+            'containerMax'         => 1140,
+            'layoutWidth'          => 'full',
+            'colorScheme'          => 'light',
+            'bgColor'              => '',
+            'surfaceColor'         => '',
+            'linkColor'            => '',
+
+            // General — Body Typography
+            'bodyFont'             => 'Plus Jakarta Sans',
+            'bodyWeight'           => '400',
+            'bodySize'             => 16,
+            'bodyLineHeight'       => 1.65,
+            'bodyColor'            => '',
+
+            // General — Headings Typography (H1–H6)
+            'headingFont'          => 'Plus Jakarta Sans',
+            'headingWeight'        => '700',
+            'headingLineHeight'    => 1.2,
+            'headingTransform'     => 'none',
+            'headingLetterSpacing' => -0.02,
+            'headingColor'         => '',
+            'h1Size'               => 48,
+            'h2Size'               => 36,
+            'h3Size'               => 28,
+            'h4Size'               => 22,
+            'h5Size'               => 18,
+            'h6Size'               => 15,
+
+            // General — Buttons
+            'btnBgColor'           => '',
+            'btnTextColor'         => '#ffffff',
+            'btnRadius'            => 10,
+
+            // Header & Footer
+            'brandName'            => '',
+            'headerCtaLabel'       => '✦ Visual Builder',
+            'headerBgColor'        => '',
+            'headerTextColor'      => '',
+            'headerSticky'         => true,
+            'footerText'           => 'Powered by WordPress 7.1.5 + AGY Builder',
+            'footerBgColor'        => '',
+            'footerTextColor'      => '',
+
+            // Code
+            'customCss'            => '',
+            'headCode'             => '',
+            'footerCode'           => '',
         ];
     }
 
@@ -181,23 +223,77 @@ final class RestController
 
     public static function saveGlobals(\WP_REST_Request $request): \WP_REST_Response
     {
-        $body     = (array) $request->get_json_params();
-        $defaults = self::defaultGlobals();
+        $body    = (array) $request->get_json_params();
+        $current = self::loadGlobals();
 
-        $clean = [
-            'primaryColor'   => sanitize_hex_color((string) ($body['primaryColor'] ?? $defaults['primaryColor'])) ?: $defaults['primaryColor'],
-            'accentColor'    => sanitize_hex_color((string) ($body['accentColor'] ?? $defaults['accentColor'])) ?: $defaults['accentColor'],
-            'fontFamily'     => sanitize_text_field((string) ($body['fontFamily'] ?? $defaults['fontFamily'])),
-            'borderRadius'   => max(0, min(32, (int) ($body['borderRadius'] ?? $defaults['borderRadius']))),
-            'containerMax'   => max(760, min(1600, (int) ($body['containerMax'] ?? $defaults['containerMax']))),
-            'colorScheme'    => in_array($body['colorScheme'] ?? 'light dark', ['light dark', 'light', 'dark'], true)
-                ? (string) $body['colorScheme']
+        $optHex = static function (string $key) use ($body, $current): string {
+            $raw = trim((string) ($body[$key] ?? $current[$key] ?? ''));
+            if ($raw === '') {
+                return '';
+            }
+            return sanitize_hex_color($raw) ?: (string) ($current[$key] ?? '');
+        };
+
+        $validTransforms = ['none', 'uppercase', 'capitalize', 'lowercase'];
+        $validWeights    = ['300', '400', '500', '600', '700', '800', '900'];
+
+        $clean = array_merge($current, [
+            'primaryColor'         => sanitize_hex_color((string) ($body['primaryColor'] ?? $current['primaryColor'])) ?: $current['primaryColor'],
+            'accentColor'          => sanitize_hex_color((string) ($body['accentColor'] ?? $current['accentColor'])) ?: $current['accentColor'],
+            'fontFamily'           => sanitize_text_field((string) ($body['fontFamily'] ?? $current['fontFamily'])),
+            'borderRadius'         => max(0, min(32, (int) ($body['borderRadius'] ?? $current['borderRadius']))),
+            'containerMax'         => max(760, min(1600, (int) ($body['containerMax'] ?? $current['containerMax']))),
+            'layoutWidth'          => in_array($body['layoutWidth'] ?? $current['layoutWidth'], ['full', 'boxed'], true)
+                ? (string) ($body['layoutWidth'] ?? $current['layoutWidth'])
+                : 'full',
+            'colorScheme'          => in_array($body['colorScheme'] ?? $current['colorScheme'], ['light dark', 'light', 'dark'], true)
+                ? (string) ($body['colorScheme'] ?? $current['colorScheme'])
                 : 'light dark',
-            'brandName'      => sanitize_text_field((string) ($body['brandName'] ?? '')),
-            'headerCtaLabel' => sanitize_text_field((string) ($body['headerCtaLabel'] ?? $defaults['headerCtaLabel'])),
-            'footerText'     => sanitize_text_field((string) ($body['footerText'] ?? $defaults['footerText'])),
-            'customCss'      => wp_strip_all_tags((string) ($body['customCss'] ?? '')),
-        ];
+            'bgColor'              => $optHex('bgColor'),
+            'surfaceColor'         => $optHex('surfaceColor'),
+            'linkColor'            => $optHex('linkColor'),
+
+            'bodyFont'             => sanitize_text_field((string) ($body['bodyFont'] ?? $current['bodyFont'])),
+            'bodyWeight'           => in_array((string) ($body['bodyWeight'] ?? $current['bodyWeight']), $validWeights, true)
+                ? (string) ($body['bodyWeight'] ?? $current['bodyWeight'])
+                : '400',
+            'bodySize'             => max(12, min(26, (int) ($body['bodySize'] ?? $current['bodySize']))),
+            'bodyLineHeight'       => max(1.1, min(2.4, round((float) ($body['bodyLineHeight'] ?? $current['bodyLineHeight']), 2))),
+            'bodyColor'            => $optHex('bodyColor'),
+
+            'headingFont'          => sanitize_text_field((string) ($body['headingFont'] ?? $current['headingFont'])),
+            'headingWeight'        => in_array((string) ($body['headingWeight'] ?? $current['headingWeight']), $validWeights, true)
+                ? (string) ($body['headingWeight'] ?? $current['headingWeight'])
+                : '700',
+            'headingLineHeight'    => max(1.0, min(2.0, round((float) ($body['headingLineHeight'] ?? $current['headingLineHeight']), 2))),
+            'headingTransform'     => in_array((string) ($body['headingTransform'] ?? $current['headingTransform']), $validTransforms, true)
+                ? (string) ($body['headingTransform'] ?? $current['headingTransform'])
+                : 'none',
+            'headingLetterSpacing' => max(-0.08, min(0.25, round((float) ($body['headingLetterSpacing'] ?? $current['headingLetterSpacing']), 3))),
+            'headingColor'         => $optHex('headingColor'),
+            'h1Size'               => max(20, min(96, (int) ($body['h1Size'] ?? $current['h1Size']))),
+            'h2Size'               => max(18, min(72, (int) ($body['h2Size'] ?? $current['h2Size']))),
+            'h3Size'               => max(16, min(56, (int) ($body['h3Size'] ?? $current['h3Size']))),
+            'h4Size'               => max(14, min(44, (int) ($body['h4Size'] ?? $current['h4Size']))),
+            'h5Size'               => max(13, min(36, (int) ($body['h5Size'] ?? $current['h5Size']))),
+            'h6Size'               => max(12, min(28, (int) ($body['h6Size'] ?? $current['h6Size']))),
+
+            'btnBgColor'           => $optHex('btnBgColor'),
+            'btnTextColor'         => sanitize_hex_color((string) ($body['btnTextColor'] ?? $current['btnTextColor'])) ?: '#ffffff',
+            'btnRadius'            => max(0, min(50, (int) ($body['btnRadius'] ?? $current['btnRadius']))),
+
+            'brandName'            => sanitize_text_field((string) ($body['brandName'] ?? $current['brandName'])),
+            'headerCtaLabel'       => sanitize_text_field((string) ($body['headerCtaLabel'] ?? $current['headerCtaLabel'])),
+            'headerBgColor'        => $optHex('headerBgColor'),
+            'headerTextColor'      => $optHex('headerTextColor'),
+            'headerSticky'         => isset($body['headerSticky']) ? (bool) $body['headerSticky'] : (bool) $current['headerSticky'],
+
+            'footerText'           => sanitize_text_field((string) ($body['footerText'] ?? $current['footerText'])),
+            'footerBgColor'        => $optHex('footerBgColor'),
+            'footerTextColor'      => $optHex('footerTextColor'),
+
+            'customCss'            => wp_strip_all_tags((string) ($body['customCss'] ?? $current['customCss'])),
+        ]);
 
         \update_option(self::GLOBALS_OPT, $clean, true);
 

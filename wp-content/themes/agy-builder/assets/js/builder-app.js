@@ -94,12 +94,53 @@
     });
   }
 
+  const loadedGoogleFonts = new Set();
+
+  function ensureGoogleFontLoaded(fontName) {
+    if (!fontName || fontName === 'System UI' || loadedGoogleFonts.has(fontName)) return;
+    loadedGoogleFonts.add(fontName);
+    const slug = encodeURIComponent(fontName).replace(/%20/g, '+');
+    const href =
+      fontName === 'Bebas Neue'
+        ? `https://fonts.googleapis.com/css2?family=${slug}&display=swap`
+        : `https://fonts.googleapis.com/css2?family=${slug}:wght@300;400;500;600;700;800&display=swap`;
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.href = href;
+    document.head.appendChild(link);
+  }
+
+  function resolveFontStack(fontName) {
+    if (!fontName || fontName === 'System UI') {
+      return 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+    }
+    return `"${fontName}", system-ui, sans-serif`;
+  }
+
   function applyGlobalsToDom() {
     const g = state.globals;
     const root = document.documentElement;
     root.style.setProperty('--agy-primary', g.primaryColor || '#4f46e5');
     root.style.setProperty('--agy-accent', g.accentColor || '#0ea5e9');
-    root.style.setProperty('--agy-font', g.fontFamily || 'system-ui, sans-serif');
+    const bodyStack = resolveFontStack(g.bodyFont || 'Plus Jakarta Sans');
+    const headingStack = resolveFontStack(g.headingFont || 'Plus Jakarta Sans');
+    ensureGoogleFontLoaded(g.bodyFont);
+    ensureGoogleFontLoaded(g.headingFont);
+    root.style.setProperty('--agy-font', bodyStack);
+    root.style.setProperty('--agy-font-body', bodyStack);
+    root.style.setProperty('--agy-font-heading', headingStack);
+    root.style.setProperty('--agy-body-size', `${Number(g.bodySize ?? 16)}px`);
+    root.style.setProperty('--agy-body-weight', String(g.bodyWeight || '400'));
+    root.style.setProperty('--agy-body-lh', String(g.bodyLineHeight ?? 1.65));
+    root.style.setProperty('--agy-heading-weight', String(g.headingWeight || '700'));
+    root.style.setProperty('--agy-heading-lh', String(g.headingLineHeight ?? 1.2));
+    root.style.setProperty('--agy-heading-transform', String(g.headingTransform || 'none'));
+    root.style.setProperty('--agy-h1-size', `${Number(g.h1Size ?? 48)}px`);
+    root.style.setProperty('--agy-h2-size', `${Number(g.h2Size ?? 36)}px`);
+    root.style.setProperty('--agy-h3-size', `${Number(g.h3Size ?? 28)}px`);
+    root.style.setProperty('--agy-h4-size', `${Number(g.h4Size ?? 22)}px`);
+    root.style.setProperty('--agy-h5-size', `${Number(g.h5Size ?? 18)}px`);
+    root.style.setProperty('--agy-h6-size', `${Number(g.h6Size ?? 15)}px`);
     root.style.setProperty('--agy-radius', `${Number(g.borderRadius ?? 12)}px`);
     root.style.setProperty('--agy-container', `${Number(g.containerMax ?? 1140)}px`);
 
@@ -336,8 +377,8 @@
         <div class="agy-widget-palette">
           ${WIDGET_DEFS.map((w) => `<div class="agy-palette-item" draggable="true" data-widget-type="${w.type}"><span class="agy-palette-icon">${w.icon}</span><span>${w.label}</span></div>`).join('')}
         </div>
-        <div style="margin-top:8px;padding-top:12px;border-top:1px solid #1f2937;">
-          <div style="font-size:0.75rem;color:#94a3b8;font-weight:700;margin-bottom:8px;">ADD SECTION LAYOUT</div>
+        <div class="agy-sidebar-section">
+          <div class="agy-sidebar-caption">Add Section Layout</div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
             <button class="agy-tool-btn" data-add-sec="100">1 Col</button>
             <button class="agy-tool-btn" data-add-sec="50,50">2 Col</button>
@@ -393,7 +434,7 @@
     // Inspector Tab
     const node = findSelectedNode();
     if (!node) {
-      sidebarBodyEl.innerHTML = `<p style="color:#94a3b8;font-size:0.86rem;">Click any section or widget on the canvas to edit its Content, Style, and Layout settings.</p>`;
+      sidebarBodyEl.innerHTML = `<p class="agy-empty-hint">Click any section or widget on the canvas to edit its Content, Style, and Layout settings.</p>`;
       return;
     }
 
@@ -410,7 +451,7 @@
         <div class="agy-field"><label>Max Width</label><input data-sec-setting="maxWidth" value="${escapeHtml(s.maxWidth || '1140px')}" /></div>
         <div class="agy-inspector-actions">
           <button class="agy-tool-btn" data-sec-act="duplicate">Duplicate</button>
-          <button class="agy-tool-btn" data-sec-act="delete" style="color:#fca5a5;">Delete Section</button>
+          <button class="agy-tool-btn is-danger" data-sec-act="delete">Delete Section</button>
         </div>
       `;
       sidebarBodyEl.querySelector('[data-sec-prop="label"]').addEventListener('input', (e) => {
@@ -490,14 +531,14 @@
     }
 
     sidebarBodyEl.innerHTML = `
-      <div style="font-size:0.78rem;color:#818cf8;font-weight:800;text-transform:uppercase;">Widget: ${escapeHtml(w.type)}</div>
+      <div class="agy-widget-eyebrow">Widget: ${escapeHtml(w.type)}</div>
       ${subTabsHtml}
       ${bodyFields}
       <div class="agy-inspector-actions">
         <button class="agy-tool-btn" data-w-act="up">↑ Move Up</button>
         <button class="agy-tool-btn" data-w-act="down">↓ Move Down</button>
         <button class="agy-tool-btn" data-w-act="dup">Duplicate</button>
-        <button class="agy-tool-btn" data-w-act="del" style="color:#fca5a5;">Delete</button>
+        <button class="agy-tool-btn is-danger" data-w-act="del">Delete</button>
       </div>
     `;
 
@@ -647,18 +688,27 @@
     });
   }
 
-  function openTemplatesModal() {
+  function openTemplatesModal(activeCategory = 'All') {
+    const categories = ['All', ...new Set(state.templates.map((t) => t.category || 'Starter'))];
+    const filtered =
+      activeCategory === 'All'
+        ? state.templates
+        : state.templates.filter((t) => (t.category || 'Starter') === activeCategory);
+
     tplModal.innerHTML = `
       <div class="agy-modal-header">
-        <h2 id="agy-tpl-title">Template Library &amp; Reusable Layouts</h2>
+        <h2 id="agy-tpl-title">Page Template Library (${state.templates.length})</h2>
         <button class="agy-tool-btn" id="agy-tpl-close">✕ Close</button>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:14px;">
-        <input id="agy-save-tpl-name" placeholder="Save current page as reusable template…" style="flex:1;background:#1e293b;color:#f8fafc;border:1px solid #334155;border-radius:8px;padding:8px 10px;" />
+      <div class="agy-tpl-save-row">
+        <input id="agy-save-tpl-name" class="agy-tpl-input" placeholder="Save current page as reusable template…" />
         <button class="agy-tool-btn is-primary" id="agy-save-tpl-btn">Save Template</button>
       </div>
+      <div class="agy-tpl-filters" role="tablist" aria-label="Filter templates by category">
+        ${categories.map((cat) => `<button type="button" class="agy-tool-btn ${cat === activeCategory ? 'is-active' : ''}" data-tpl-cat="${escapeHtml(cat)}">${escapeHtml(cat)}</button>`).join('')}
+      </div>
       <div class="agy-template-grid">
-        ${state.templates.map((t) => `<div class="agy-template-card"><span style="font-size:0.7rem;color:#818cf8;font-weight:700;">${escapeHtml(t.category || 'Starter')}</span><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.description)}</p><button class="agy-tool-btn is-active" data-load-tpl="${escapeHtml(t.id)}">Apply Template</button></div>`).join('')}
+        ${filtered.map((t) => `<div class="agy-template-card"><span class="agy-tpl-badge">${escapeHtml(t.category || 'Starter')}</span><h3>${escapeHtml(t.name)}</h3><p>${escapeHtml(t.description)}</p><button class="agy-tool-btn is-active" data-load-tpl="${escapeHtml(t.id)}">Apply Template</button></div>`).join('')}
       </div>
       <div class="agy-field">
         <label>Layout JSON (Export / Paste to Import)</label>
@@ -669,6 +719,9 @@
       </div>
     `;
     tplModal.querySelector('#agy-tpl-close').addEventListener('click', () => tplModal.close());
+    tplModal.querySelectorAll('[data-tpl-cat]').forEach((btn) => {
+      btn.addEventListener('click', () => openTemplatesModal(btn.dataset.tplCat));
+    });
     tplModal.querySelector('#agy-save-tpl-btn').addEventListener('click', async () => {
       const name = tplModal.querySelector('#agy-save-tpl-name').value.trim();
       if (!name) return toast('Enter a template name first');
@@ -682,7 +735,7 @@
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
         state.templates.push(data.template);
         toast(`Saved template "${name}"`);
-        openTemplatesModal();
+        openTemplatesModal(activeCategory);
       } catch (err) {
         toast(`Save template failed: ${err.message}`);
       }
@@ -713,11 +766,17 @@
         toast(`Invalid JSON: ${err.message}`);
       }
     });
-    tplModal.showModal();
+    if (!tplModal.open) tplModal.showModal();
   }
 
   function openGlobalsModal() {
     const g = state.globals;
+    const fontList = Array.isArray(boot.googleFonts) && boot.googleFonts.length
+      ? boot.googleFonts
+      : ['System UI', 'Plus Jakarta Sans', 'Inter', 'Roboto', 'Open Sans', 'Lato', 'Montserrat', 'Poppins', 'Playfair Display', 'Merriweather'];
+    const fontOptions = (selected) =>
+      fontList.map((f) => `<option value="${escapeHtml(f)}" ${selected === f ? 'selected' : ''}>${escapeHtml(f)}</option>`).join('');
+
     glbModal.innerHTML = `
       <div class="agy-modal-header">
         <h2 id="agy-glb-title">Theme Builder &amp; Global Design System</h2>
@@ -726,6 +785,20 @@
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div class="agy-field"><label>Primary Color</label><input type="color" id="glb-primary" value="${escapeHtml(g.primaryColor || '#4f46e5')}" /></div>
         <div class="agy-field"><label>Accent Color</label><input type="color" id="glb-accent" value="${escapeHtml(g.accentColor || '#0ea5e9')}" /></div>
+        <div class="agy-field"><label>Heading Font (Google Fonts)</label><select id="glb-heading-font">${fontOptions(g.headingFont || 'Plus Jakarta Sans')}</select></div>
+        <div class="agy-field"><label>Body Font (Google Fonts)</label><select id="glb-body-font">${fontOptions(g.bodyFont || 'Plus Jakarta Sans')}</select></div>
+        <div class="agy-field"><label>Heading Weight</label>
+          <select id="glb-heading-weight">
+            ${['400', '500', '600', '700', '800', '900'].map((w) => `<option value="${w}" ${String(g.headingWeight || '700') === w ? 'selected' : ''}>${w}</option>`).join('')}
+          </select>
+        </div>
+        <div class="agy-field"><label>Body Font Size (px)</label><input type="number" id="glb-body-size" min="12" max="26" value="${Number(g.bodySize ?? 16)}" /></div>
+        <div class="agy-field"><label>H1 Size (px)</label><input type="number" id="glb-h1-size" min="20" max="96" value="${Number(g.h1Size ?? 48)}" /></div>
+        <div class="agy-field"><label>H2 Size (px)</label><input type="number" id="glb-h2-size" min="18" max="72" value="${Number(g.h2Size ?? 36)}" /></div>
+        <div class="agy-field"><label>H3 Size (px)</label><input type="number" id="glb-h3-size" min="16" max="56" value="${Number(g.h3Size ?? 28)}" /></div>
+        <div class="agy-field"><label>H4 Size (px)</label><input type="number" id="glb-h4-size" min="14" max="44" value="${Number(g.h4Size ?? 22)}" /></div>
+        <div class="agy-field"><label>H5 Size (px)</label><input type="number" id="glb-h5-size" min="13" max="36" value="${Number(g.h5Size ?? 18)}" /></div>
+        <div class="agy-field"><label>H6 Size (px)</label><input type="number" id="glb-h6-size" min="12" max="28" value="${Number(g.h6Size ?? 15)}" /></div>
         <div class="agy-field"><label>Border Radius (px)</label><input type="number" id="glb-radius" min="0" max="32" value="${Number(g.borderRadius ?? 12)}" /></div>
         <div class="agy-field"><label>Container Max Width (px)</label><input type="number" id="glb-container" min="760" max="1600" value="${Number(g.containerMax ?? 1140)}" /></div>
         <div class="agy-field"><label>Header Brand Name</label><input id="glb-brand" placeholder="Default: Site Title" value="${escapeHtml(g.brandName || '')}" /></div>
@@ -748,6 +821,16 @@
     glbModal.querySelector('#agy-glb-save').addEventListener('click', async () => {
       state.globals.primaryColor = glbModal.querySelector('#glb-primary').value;
       state.globals.accentColor = glbModal.querySelector('#glb-accent').value;
+      state.globals.headingFont = glbModal.querySelector('#glb-heading-font').value;
+      state.globals.bodyFont = glbModal.querySelector('#glb-body-font').value;
+      state.globals.headingWeight = glbModal.querySelector('#glb-heading-weight').value;
+      state.globals.bodySize = Number(glbModal.querySelector('#glb-body-size').value);
+      state.globals.h1Size = Number(glbModal.querySelector('#glb-h1-size').value);
+      state.globals.h2Size = Number(glbModal.querySelector('#glb-h2-size').value);
+      state.globals.h3Size = Number(glbModal.querySelector('#glb-h3-size').value);
+      state.globals.h4Size = Number(glbModal.querySelector('#glb-h4-size').value);
+      state.globals.h5Size = Number(glbModal.querySelector('#glb-h5-size').value);
+      state.globals.h6Size = Number(glbModal.querySelector('#glb-h6-size').value);
       state.globals.borderRadius = Number(glbModal.querySelector('#glb-radius').value);
       state.globals.containerMax = Number(glbModal.querySelector('#glb-container').value);
       state.globals.brandName = glbModal.querySelector('#glb-brand').value;

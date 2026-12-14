@@ -2,7 +2,7 @@
 declare(strict_types=1);
 use AgyBuilder\RestController;
 $globals     = RestController::loadGlobals();
-$colorScheme = (string) ($globals['colorScheme'] ?? 'light dark');
+$colorScheme = (string) ($globals['colorScheme'] ?? 'light');
 ?><!doctype html>
 <html <?php language_attributes(); ?>>
 <head>

@@ -10,9 +10,11 @@ declare(strict_types=1);
 require_once __DIR__ . '/inc/Templates.php';
 require_once __DIR__ . '/inc/Renderer.php';
 require_once __DIR__ . '/inc/RestController.php';
+require_once __DIR__ . '/inc/Customizer.php';
 require_once __DIR__ . '/app/View/Composers/AppComposer.php';
 require_once __DIR__ . '/inc/SageBridge.php';
 
+use AgyBuilder\Customizer;
 use AgyBuilder\RestController;
 use AgyBuilder\SageBridge;
 use AgyBuilder\Templates;
@@ -27,7 +29,30 @@ add_action('after_setup_theme', static function (): void {
     ]);
 });
 
+add_action('widgets_init', static function (): void {
+    register_sidebar([
+        'name'          => __('Primary Sidebar', 'agy-builder'),
+        'id'            => 'agy-primary-sidebar',
+        'description'   => __('Displayed on pages using the Right Sidebar or Left Sidebar page templates.', 'agy-builder'),
+        'before_widget' => '<section id="%1$s" class="agy-sidebar-widget %2$s">',
+        'after_widget'  => '</section>',
+        'before_title'  => '<h3 class="agy-sidebar-widget-title">',
+        'after_title'   => '</h3>',
+    ]);
+});
+
 add_action('rest_api_init', [RestController::class, 'register']);
+add_action('customize_register', [Customizer::class, 'register']);
+add_action('customize_preview_init', static function (): void {
+    $ver = wp_get_theme()->get('Version') ?: '1.0.0';
+    wp_enqueue_script(
+        'agy-customizer-preview',
+        get_template_directory_uri() . '/assets/js/customizer-preview.js',
+        ['customize-preview'],
+        $ver,
+        true
+    );
+});
 
 function agy_builder_is_editor_mode(): bool
 {
@@ -50,39 +75,44 @@ function agy_builder_current_post_id(): int
 
 add_action('wp_enqueue_scripts', static function (): void {
     $ver = wp_get_theme()->get('Version') ?: '1.0.0';
-    wp_enqueue_style('agy-builder-style', get_stylesheet_uri(), [], $ver);
-
-    // Inject Global Design System CSS custom properties + Theme Builder Custom CSS.
     $g   = RestController::loadGlobals();
-    $css = sprintf(
-        ':root{--agy-primary:%s;--agy-accent:%s;--agy-font:%s;--agy-radius:%dpx;--agy-container:%dpx;}',
-        esc_attr((string) $g['primaryColor']),
-        esc_attr((string) $g['accentColor']),
-        esc_attr((string) $g['fontFamily']),
-        (int) $g['borderRadius'],
-        (int) $g['containerMax']
-    );
-    if (!empty($g['customCss'])) {
-        $css .= "\n" . (string) $g['customCss'];
+
+    // Load selected Google Fonts (Heading + Body) via a single optimized CSS2 stylesheet.
+    $googleFontsUrl = Customizer::buildGoogleFontsUrl($g);
+    $styleDeps      = [];
+    if ($googleFontsUrl !== null) {
+        wp_enqueue_style('agy-google-fonts', $googleFontsUrl, [], null);
+        $styleDeps[] = 'agy-google-fonts';
     }
-    wp_add_inline_style('agy-builder-style', $css);
+
+    wp_enqueue_style('agy-builder-style', get_stylesheet_uri(), $styleDeps, $ver);
+
+    // Inject Global Design System CSS custom properties, H1–H6 / Body typography & Custom CSS.
+    wp_add_inline_style('agy-builder-style', Customizer::buildCss($g));
 
     if (agy_builder_is_editor_mode()) {
-        wp_enqueue_style('agy-builder-editor', get_template_directory_uri() . '/assets/css/builder-ui.css', ['agy-builder-style'], $ver);
+        wp_enqueue_style(
+            'agy-builder-spike-font',
+            'https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap',
+            [],
+            null
+        );
+        wp_enqueue_style('agy-builder-editor', get_template_directory_uri() . '/assets/css/builder-ui.css', ['agy-builder-style', 'agy-builder-spike-font'], $ver);
         wp_enqueue_script('agy-builder-app', get_template_directory_uri() . '/assets/js/builder-app.js', [], $ver, true);
         (new SageBridge())->enqueueViteAssets(true);
 
         $postId        = agy_builder_current_post_id();
         $userTemplates = (array) get_option(RestController::USER_TEMPLATES_OPT, []);
         wp_localize_script('agy-builder-app', 'AGY_BUILDER_BOOT', [
-            'postId'    => $postId,
-            'postTitle' => get_the_title($postId) ?: get_bloginfo('name'),
-            'restUrl'   => esc_url_raw(rest_url(RestController::NAMESPACE)),
-            'nonce'     => wp_create_nonce('wp_rest'),
-            'exitUrl'   => esc_url_raw(remove_query_arg('agy_builder')),
-            'layout'    => RestController::loadLayoutForPost($postId),
-            'globals'   => $g,
-            'templates' => array_merge(Templates::all(), array_values($userTemplates)),
+            'postId'      => $postId,
+            'postTitle'   => get_the_title($postId) ?: get_bloginfo('name'),
+            'restUrl'     => esc_url_raw(rest_url(RestController::NAMESPACE)),
+            'nonce'       => wp_create_nonce('wp_rest'),
+            'exitUrl'     => esc_url_raw(remove_query_arg('agy_builder')),
+            'layout'      => RestController::loadLayoutForPost($postId),
+            'globals'     => $g,
+            'googleFonts' => array_keys(Customizer::googleFonts()),
+            'templates'   => array_merge(Templates::all(), array_values($userTemplates)),
         ]);
     } else {
         wp_enqueue_script('agy-builder-frontend', get_template_directory_uri() . '/assets/js/frontend-widgets.js', [], $ver, true);
@@ -112,3 +142,24 @@ add_filter('page_row_actions', static function (array $actions, \WP_Post $post):
     }
     return $actions;
 }, 10, 2);
+
+// Output Customizer Code → Head Code & Footer Code on public pages.
+add_action('wp_head', static function (): void {
+    if (is_admin() || agy_builder_is_editor_mode()) {
+        return;
+    }
+    $g = RestController::loadGlobals();
+    if (!empty($g['headCode'])) {
+        echo "\n" . (string) $g['headCode'] . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+    }
+}, 99);
+
+add_action('wp_footer', static function (): void {
+    if (is_admin() || agy_builder_is_editor_mode()) {
+        return;
+    }
+    $g = RestController::loadGlobals();
+    if (!empty($g['footerCode'])) {
+        echo "\n" . (string) $g['footerCode'] . "\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+    }
+}, 99);

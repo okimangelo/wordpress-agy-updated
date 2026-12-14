@@ -581,5 +581,86 @@ test('Roots Sage: SageBridge resolves Vite fallback/manifest/hot assets and rend
     }
 });
 
+test('AGY Builder Customizer: Google Fonts URL builder and H1-H6 / Body typography CSS', static function (): void {
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/inc/RestController.php';
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/inc/Customizer.php';
+
+    $fonts = \AgyBuilder\Customizer::googleFonts();
+    assertTrue(count($fonts) >= 30, 'Should provide 30+ Google Fonts + System UI');
+    assertTrue(isset($fonts['Plus Jakarta Sans'], $fonts['Inter'], $fonts['Playfair Display']));
+
+    // System UI only -> no external Google Fonts request
+    assertSame(null, \AgyBuilder\Customizer::buildGoogleFontsUrl([
+        'bodyFont'    => 'System UI',
+        'headingFont' => 'System UI',
+    ]));
+
+    // Distinct Heading + Body Google Fonts -> single combined CSS2 URL
+    $url = \AgyBuilder\Customizer::buildGoogleFontsUrl([
+        'headingFont'   => 'Playfair Display',
+        'headingWeight' => '800',
+        'bodyFont'      => 'Plus Jakarta Sans',
+        'bodyWeight'    => '400',
+    ]);
+    assertTrue(is_string($url) && str_starts_with($url, 'https://fonts.googleapis.com/css2?'));
+    assertTrue(str_contains((string) $url, 'family=Plus+Jakarta+Sans:wght@'));
+    assertTrue(str_contains((string) $url, 'family=Playfair+Display:wght@'));
+    assertTrue(str_contains((string) $url, '&display=swap'));
+
+    // Compiled typography CSS for H1-H6, Body, Buttons, Header/Footer & Boxed Layout
+    $css = \AgyBuilder\Customizer::buildCss(array_merge(\AgyBuilder\RestController::defaultGlobals(), [
+        'headingFont'      => 'Playfair Display',
+        'bodyFont'         => 'Inter',
+        'bodySize'         => 17,
+        'h1Size'           => 54,
+        'h2Size'           => 40,
+        'h3Size'           => 30,
+        'h4Size'           => 24,
+        'h5Size'           => 19,
+        'h6Size'           => 16,
+        'headingTransform' => 'uppercase',
+        'layoutWidth'      => 'boxed',
+        'headerBgColor'    => '#111c2d',
+        'footerBgColor'    => '#0b1120',
+    ]));
+    assertTrue(str_contains($css, '--agy-font-heading:"Playfair Display", Georgia, serif'));
+    assertTrue(str_contains($css, '--agy-font-body:"Inter", system-ui, sans-serif'));
+    assertTrue(str_contains($css, '--agy-body-size:17px'));
+    assertTrue(str_contains($css, '--agy-h1-size:54px'));
+    assertTrue(str_contains($css, '--agy-h6-size:16px'));
+    assertTrue(str_contains($css, '--agy-heading-transform:uppercase'));
+    assertTrue(str_contains($css, 'h1,.agy-hero-title{font-size:clamp('));
+    assertTrue(str_contains($css, '.agy-site-header{background:var(--agy-header-bg);}'));
+    assertTrue(str_contains($css, '.agy-site-main{max-width:var(--agy-container)'));
+});
+
+test('AGY Builder Page Templates: 5 WP PHP page templates + 8 starter builder templates', static function (): void {
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/inc/Templates.php';
+
+    $phpTemplates = [
+        'template-full-width.php',
+        'template-blank.php',
+        'template-sidebar-right.php',
+        'template-sidebar-left.php',
+        'template-boxed.php',
+    ];
+    foreach ($phpTemplates as $file) {
+        $full = __DIR__ . '/../../wp-content/themes/agy-builder/page-templates/' . $file;
+        assertTrue(is_file($full), "Missing WP page template: {$file}");
+        $src = (string) file_get_contents($full);
+        assertTrue(str_contains($src, 'Template Name:'), "Missing Template Name header in {$file}");
+    }
+
+    $all = \AgyBuilder\Templates::all();
+    assertTrue(count($all) >= 8, 'Expected at least 8 starter builder templates');
+    $ids = [];
+    foreach ($all as $tpl) {
+        assertTrue(!empty($tpl['id']) && !in_array($tpl['id'], $ids, true), 'Duplicate or empty template ID');
+        $ids[] = $tpl['id'];
+        assertTrue(!empty($tpl['name']) && !empty($tpl['category']));
+        assertTrue(is_array($tpl['layout']['sections'] ?? null) && count($tpl['layout']['sections']) >= 2);
+    }
+});
+
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);

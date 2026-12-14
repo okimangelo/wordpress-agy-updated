@@ -1,6 +1,39 @@
 @import "tailwindcss";
 
-/* Editor-specific Sage styles for AGY Builder & Block Editor parity */
+/* Spike Free Tailwind v4 @theme tokens for AGY Builder & Sage Vite builds */
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+
+  --color-spike-surface: #f0f5f9;
+  --color-spike-white: #ffffff;
+  --color-spike-blue-200: #e1f5fa;
+  --color-spike-blue-300: #46caeb;
+  --color-spike-blue-400: #3cacc8;
+  --color-spike-blue-500: #e5f3fb;
+  --color-spike-blue-600: #0085db;
+  --color-spike-blue-700: #0071ba;
+  --color-spike-teal-400: #dffff3;
+  --color-spike-teal-500: #4bd08b;
+  --color-spike-teal-600: #40b176;
+  --color-spike-yellow-400: #fff6ea;
+  --color-spike-yellow-500: #f8c076;
+  --color-spike-red-400: #ffede9;
+  --color-spike-red-500: #fb977d;
+  --color-spike-red-600: #d5806a;
+  --color-spike-gray-100: #e6ecf1;
+  --color-spike-gray-200: #e7ecf0;
+  --color-spike-gray-400: #707a82;
+  --color-spike-gray-500: #111c2d;
+  --color-spike-gray-600: #c4c9cc;
+  --color-spike-gray-700: #5f686f;
+
+  --radius-spike-sm: 7px;
+  --radius-spike-card: 18px;
+  --radius-spike-pill: 30px;
+
+  --shadow-spike-md: 0px 2px 6px rgba(37, 83, 185, 0.1);
+}
+
 .agy-builder-shell {
-  font-family: var(--agy-font, system-ui, -apple-system, sans-serif);
+  font-family: var(--font-sans);
 }

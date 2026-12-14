@@ -815,3 +815,61 @@ h3.agy-heading { font-size: 1.35rem; }
 .agy-anim-fade-up { animation: agyFadeUp 0.5s ease both; }
 .agy-anim-zoom-in { animation: agyZoomIn 0.45s ease both; }
 .agy-anim-slide-left { animation: agySlideLeft 0.5s ease both; }
+
+
+/* WordPress PHP Page Templates (Sidebar, Boxed Reading, Blank Canvas) */
+.agy-tpl-with-sidebar {
+  max-width: var(--agy-container);
+  margin-inline: auto;
+  padding: 36px 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 32px;
+  align-items: start;
+}
+
+.agy-tpl-with-sidebar.agy-tpl-sidebar-left {
+  grid-template-columns: 320px minmax(0, 1fr);
+}
+
+.agy-tpl-sidebar {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.agy-sidebar-widget {
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius);
+  padding: 22px;
+  box-shadow: var(--agy-shadow);
+}
+
+.agy-sidebar-widget-title,
+.agy-sidebar-widget h3 {
+  margin: 0 0 12px;
+  font-size: 1.05rem;
+}
+
+.agy-tpl-boxed-wrap {
+  background: var(--agy-subtle);
+  padding: 40px 20px;
+}
+
+.agy-tpl-boxed-card {
+  max-width: 860px;
+  margin-inline: auto;
+  background: var(--agy-surface);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-radius);
+  box-shadow: var(--agy-shadow);
+  overflow: hidden;
+}
+
+@media (max-width: 960px) {
+  .agy-tpl-with-sidebar,
+  .agy-tpl-with-sidebar.agy-tpl-sidebar-left {
+    grid-template-columns: 1fr;
+  }
+}
