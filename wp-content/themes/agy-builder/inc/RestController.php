@@ -89,6 +89,52 @@ final class RestController
                 ],
             ]
         );
+
+        \register_rest_route(
+            self::NAMESPACE,
+            '/theme-parts',
+            [
+                [
+                    'methods'             => 'GET',
+                    'callback'            => [self::class, 'getThemeParts'],
+                    'permission_callback' => static fn (): bool => \current_user_can('edit_pages'),
+                ],
+                [
+                    'methods'             => 'POST',
+                    'callback'            => [self::class, 'saveThemePart'],
+                    'permission_callback' => static fn (): bool => \current_user_can('edit_theme_options'),
+                ],
+            ]
+        );
+
+        \register_rest_route(
+            self::NAMESPACE,
+            '/theme-parts/(?P<id>\d+)',
+            [
+                [
+                    'methods'             => 'DELETE',
+                    'callback'            => [self::class, 'deleteThemePart'],
+                    'permission_callback' => static fn (): bool => \current_user_can('edit_theme_options'),
+                ],
+            ]
+        );
+
+        \register_rest_route(
+            self::NAMESPACE,
+            '/global-sections',
+            [
+                [
+                    'methods'             => 'GET',
+                    'callback'            => [self::class, 'getGlobalSections'],
+                    'permission_callback' => static fn (): bool => \current_user_can('edit_pages'),
+                ],
+                [
+                    'methods'             => 'POST',
+                    'callback'            => [self::class, 'createGlobalSection'],
+                    'permission_callback' => static fn (): bool => \current_user_can('edit_pages'),
+                ],
+            ]
+        );
     }
 
     /**
@@ -202,8 +248,10 @@ final class RestController
         $encoded = wp_json_encode($layout);
         \update_post_meta($postId, self::META_KEY, \wp_slash((string) $encoded));
 
-        // Purge AGY Surrogate Cache automatically on visual publish.
-        if (function_exists('wp_agy')) {
+        // Purge AGY Surrogate Cache automatically on visual publish (including Global Sections).
+        if (class_exists(ThemeBuilder::class) && \get_post_type($postId) === ThemeBuilder::CPT) {
+            ThemeBuilder::purgeThemeBuilderCache($postId);
+        } elseif (function_exists('wp_agy')) {
             /** @var SurrogateCacheEngine $cache */
             $cache = \wp_agy()->get(SurrogateCacheEngine::class);
             $cache->purgeByTags(["post:{$postId}", 'archive:posts']);
@@ -366,5 +414,126 @@ final class RestController
         \update_option(self::SUBMISSIONS_OPT, $submissions, false);
 
         return new \WP_REST_Response(['ok' => true, 'message' => 'Thank you! Your message has been received.'], 201);
+    }
+
+    public static function getThemeParts(\WP_REST_Request $request): \WP_REST_Response
+    {
+        $partType = $request->get_param('part_type');
+        $filter   = is_string($partType) && in_array($partType, ThemeBuilder::VALID_PARTS, true) ? $partType : null;
+        return new \WP_REST_Response(ThemeBuilder::listParts($filter), 200);
+    }
+
+    public static function saveThemePart(\WP_REST_Request $request): \WP_REST_Response
+    {
+        $body     = (array) $request->get_json_params();
+        $postId   = (int) ($body['id'] ?? 0);
+        $title    = sanitize_text_field((string) ($body['title'] ?? ''));
+        $partType = (string) ($body['part_type'] ?? ThemeBuilder::PART_HEADER);
+        if (!in_array($partType, ThemeBuilder::VALID_PARTS, true)) {
+            $partType = ThemeBuilder::PART_HEADER;
+        }
+        if ($title === '') {
+            $title = ucfirst($partType) . ' Template';
+        }
+
+        if ($postId > 0 && \get_post_type($postId) === ThemeBuilder::CPT) {
+            \wp_update_post(['ID' => $postId, 'post_title' => $title]);
+        } else {
+            $inserted = \wp_insert_post([
+                'post_type'   => ThemeBuilder::CPT,
+                'post_status' => 'publish',
+                'post_title'  => $title,
+            ], true);
+            if (\is_wp_error($inserted)) {
+                return new \WP_REST_Response(['error' => $inserted->get_error_message()], 500);
+            }
+            $postId = (int) $inserted;
+            $layout = is_array($body['layout'] ?? null) && isset($body['layout']['sections'])
+                ? $body['layout']
+                : ThemeBuilder::defaultPresetLayout($partType);
+            \update_post_meta($postId, self::META_KEY, \wp_slash((string) wp_json_encode($layout)));
+        }
+
+        \update_post_meta($postId, ThemeBuilder::META_PART_TYPE, $partType);
+
+        $rules = ThemeBuilder::normalizeRules(is_array($body['display_rules'] ?? null) ? $body['display_rules'] : []);
+        \update_post_meta($postId, ThemeBuilder::META_DISPLAY_RULES, $rules);
+
+        if ($partType === ThemeBuilder::PART_HEADER) {
+            $hOpts = is_array($body['header_options'] ?? null) ? $body['header_options'] : [];
+            \update_post_meta($postId, ThemeBuilder::META_HEADER_OPTS, [
+                'sticky'      => (bool) ($hOpts['sticky'] ?? true),
+                'transparent' => (bool) ($hOpts['transparent'] ?? false),
+            ]);
+        }
+
+        ThemeBuilder::purgeThemeBuilderCache($postId);
+
+        $parts   = ThemeBuilder::listParts();
+        $created = null;
+        foreach ($parts as $p) {
+            if ((int) $p['id'] === $postId) {
+                $created = $p;
+                break;
+            }
+        }
+
+        return new \WP_REST_Response(['saved' => true, 'part' => $created], 201);
+    }
+
+    public static function deleteThemePart(\WP_REST_Request $request): \WP_REST_Response
+    {
+        $postId = (int) $request['id'];
+        if ($postId <= 0 || \get_post_type($postId) !== ThemeBuilder::CPT) {
+            return new \WP_REST_Response(['error' => 'Theme part not found.'], 404);
+        }
+        \wp_trash_post($postId);
+        ThemeBuilder::purgeThemeBuilderCache($postId);
+        return new \WP_REST_Response(['deleted' => true, 'id' => $postId], 200);
+    }
+
+    public static function getGlobalSections(): \WP_REST_Response
+    {
+        return new \WP_REST_Response(ThemeBuilder::listParts(ThemeBuilder::PART_SECTION), 200);
+    }
+
+    public static function createGlobalSection(\WP_REST_Request $request): \WP_REST_Response
+    {
+        $body    = (array) $request->get_json_params();
+        $title   = sanitize_text_field((string) ($body['title'] ?? 'Global Section'));
+        $section = is_array($body['section'] ?? null) ? $body['section'] : null;
+
+        if ($section === null || !isset($section['columns'])) {
+            return new \WP_REST_Response(['error' => 'A valid section payload is required.'], 400);
+        }
+
+        unset($section['globalId'], $section['globalTitle']);
+        $section['label'] = $title;
+
+        $inserted = \wp_insert_post([
+            'post_type'   => ThemeBuilder::CPT,
+            'post_status' => 'publish',
+            'post_title'  => $title,
+        ], true);
+        if (\is_wp_error($inserted)) {
+            return new \WP_REST_Response(['error' => $inserted->get_error_message()], 500);
+        }
+
+        $postId = (int) $inserted;
+        \update_post_meta($postId, ThemeBuilder::META_PART_TYPE, ThemeBuilder::PART_SECTION);
+        \update_post_meta($postId, ThemeBuilder::META_DISPLAY_RULES, ThemeBuilder::normalizeRules([]));
+        \update_post_meta($postId, self::META_KEY, \wp_slash((string) wp_json_encode([
+            'version'  => 1,
+            'sections' => [$section],
+        ])));
+
+        ThemeBuilder::purgeThemeBuilderCache($postId);
+
+        return new \WP_REST_Response([
+            'saved'    => true,
+            'globalId' => $postId,
+            'title'    => $title,
+            'edit_url' => \esc_url_raw(\add_query_arg('agy_builder', '1', (string) \get_permalink($postId))),
+        ], 201);
     }
 }

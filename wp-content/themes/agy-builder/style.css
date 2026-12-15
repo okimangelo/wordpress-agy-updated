@@ -873,3 +873,75 @@ h3.agy-heading { font-size: 1.35rem; }
     grid-template-columns: 1fr;
   }
 }
+
+
+/* Theme Builder Visual Header / Footer & New Widgets (site-logo, nav-menu) */
+.agy-tb-header {
+  padding: 0;
+}
+
+.agy-tb-header.is-static {
+  position: relative;
+}
+
+.agy-tb-header.is-transparent {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  background: transparent;
+  backdrop-filter: none;
+  border-bottom-color: transparent;
+}
+
+.agy-tb-header.is-transparent .agy-section {
+  background: transparent;
+}
+
+.agy-tb-header .agy-section-inner {
+  align-items: center;
+}
+
+.agy-tb-footer {
+  padding: 0;
+}
+
+.agy-site-logo-img {
+  display: block;
+  object-fit: contain;
+}
+
+.agy-tb-nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+}
+
+.agy-tb-nav-vertical .agy-tb-nav-list {
+  flex-direction: column;
+  gap: 8px;
+}
+
+.agy-tb-nav.agy-align-center .agy-tb-nav-list {
+  justify-content: center;
+}
+
+.agy-tb-nav.agy-align-right .agy-tb-nav-list {
+  justify-content: flex-end;
+}
+
+.agy-tb-nav-list a {
+  text-decoration: none;
+  color: inherit;
+  font-weight: 600;
+  font-size: 0.94rem;
+  opacity: 0.88;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.agy-tb-nav-list a:hover {
+  opacity: 1;
+  color: var(--agy-primary);
+}

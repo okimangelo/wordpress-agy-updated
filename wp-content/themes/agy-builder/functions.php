@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/inc/Templates.php';
 require_once __DIR__ . '/inc/Renderer.php';
+require_once __DIR__ . '/inc/ThemeBuilder.php';
 require_once __DIR__ . '/inc/RestController.php';
 require_once __DIR__ . '/inc/Customizer.php';
 require_once __DIR__ . '/app/View/Composers/AppComposer.php';
@@ -18,6 +19,7 @@ use AgyBuilder\Customizer;
 use AgyBuilder\RestController;
 use AgyBuilder\SageBridge;
 use AgyBuilder\Templates;
+use AgyBuilder\ThemeBuilder;
 
 add_action('after_setup_theme', static function (): void {
     add_theme_support('title-tag');
@@ -41,6 +43,7 @@ add_action('widgets_init', static function (): void {
     ]);
 });
 
+add_action('init', [ThemeBuilder::class, 'registerPostType']);
 add_action('rest_api_init', [RestController::class, 'register']);
 add_action('customize_register', [Customizer::class, 'register']);
 add_action('customize_preview_init', static function (): void {
@@ -106,6 +109,10 @@ add_action('wp_enqueue_scripts', static function (): void {
         wp_localize_script('agy-builder-app', 'AGY_BUILDER_BOOT', [
             'postId'      => $postId,
             'postTitle'   => get_the_title($postId) ?: get_bloginfo('name'),
+            'postType'    => (string) get_post_type($postId),
+            'partType'    => get_post_type($postId) === ThemeBuilder::CPT
+                ? ((string) get_post_meta($postId, ThemeBuilder::META_PART_TYPE, true) ?: ThemeBuilder::PART_SECTION)
+                : '',
             'restUrl'     => esc_url_raw(rest_url(RestController::NAMESPACE)),
             'nonce'       => wp_create_nonce('wp_rest'),
             'exitUrl'     => esc_url_raw(remove_query_arg('agy_builder')),
@@ -113,6 +120,7 @@ add_action('wp_enqueue_scripts', static function (): void {
             'globals'     => $g,
             'googleFonts' => array_keys(Customizer::googleFonts()),
             'templates'   => array_merge(Templates::all(), array_values($userTemplates)),
+            'themeParts'  => ThemeBuilder::listParts(),
         ]);
     } else {
         wp_enqueue_script('agy-builder-frontend', get_template_directory_uri() . '/assets/js/frontend-widgets.js', [], $ver, true);
@@ -134,14 +142,16 @@ add_action('admin_bar_menu', static function (\WP_Admin_Bar $bar): void {
     ]);
 }, 95);
 
-// Add "Edit with AGY Builder" row action in WP Admin Pages & Posts list.
-add_filter('page_row_actions', static function (array $actions, \WP_Post $post): array {
+// Add "Edit with AGY Builder" row action in WP Admin Pages, Posts & Theme Builder list.
+$agyRowAction = static function (array $actions, \WP_Post $post): array {
     if (current_user_can('edit_post', $post->ID)) {
-        $url                      = add_query_arg('agy_builder', '1', get_permalink($post->ID));
-        $actions['agy_builder']   = sprintf('<a href="%s" style="font-weight:600;color:#4f46e5;">Edit with AGY Builder</a>', esc_url($url));
+        $url                    = add_query_arg('agy_builder', '1', get_permalink($post->ID));
+        $actions['agy_builder'] = sprintf('<a href="%s" style="font-weight:600;color:#0085db;">✦ Edit with AGY Builder</a>', esc_url($url));
     }
     return $actions;
-}, 10, 2);
+};
+add_filter('page_row_actions', $agyRowAction, 10, 2);
+add_filter('post_row_actions', $agyRowAction, 10, 2);
 
 // Output Customizer Code → Head Code & Footer Code on public pages.
 add_action('wp_head', static function (): void {

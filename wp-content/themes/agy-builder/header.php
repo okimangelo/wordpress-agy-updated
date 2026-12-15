@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 use AgyBuilder\RestController;
+use AgyBuilder\ThemeBuilder;
 $globals     = RestController::loadGlobals();
 $colorScheme = (string) ($globals['colorScheme'] ?? 'light');
 ?><!doctype html>
@@ -20,6 +21,12 @@ $colorScheme = (string) ($globals['colorScheme'] ?? 'light');
 <body <?php body_class(agy_builder_is_editor_mode() ? 'agy-builder-active' : ''); ?>>
 <?php wp_body_open(); ?>
 <?php if (!agy_builder_is_editor_mode()) : ?>
+<?php
+$customHeader = ThemeBuilder::renderActiveHeader();
+if ($customHeader !== null) :
+    echo $customHeader; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+else :
+?>
 <header class="agy-site-header" id="top">
   <div class="agy-site-header-inner">
     <a class="agy-brand" href="<?php echo esc_url(home_url('/')); ?>">
@@ -46,4 +53,5 @@ $colorScheme = (string) ($globals['colorScheme'] ?? 'light');
     </nav>
   </div>
 </header>
+<?php endif; ?>
 <?php endif; ?>

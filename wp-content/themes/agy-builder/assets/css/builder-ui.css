@@ -588,6 +588,36 @@
     margin-block-end: 16px;
   }
 
+  .agy-tb-create-box {
+    background: var(--agy-ui-panel-subtle);
+    border: 1px solid var(--agy-ui-border);
+    border-radius: 14px;
+    padding: 16px;
+  }
+
+  .agy-global-banner {
+    background: light-dark(var(--spike-teal-400), rgba(75, 208, 139, 0.14));
+    border: 1px solid var(--spike-teal-500);
+    border-radius: 12px;
+    padding: 12px 14px;
+    font-size: 0.82rem;
+    color: var(--agy-ui-ink);
+  }
+
+  .agy-global-banner p {
+    margin: 6px 0 0;
+    color: var(--agy-ui-ink-secondary);
+    line-height: 1.45;
+  }
+
+  .agy-canvas-stage .agy-section.is-global-section {
+    outline-color: var(--spike-teal-500);
+  }
+
+  .agy-canvas-stage .agy-section.is-global-section > .agy-section-bar {
+    background: var(--spike-teal-600);
+  }
+
   .agy-tpl-input {
     flex: 1;
   }

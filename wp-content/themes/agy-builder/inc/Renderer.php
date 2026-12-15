@@ -17,6 +17,13 @@ final class Renderer
      */
     public static function renderLayout(array $layout): string
     {
+        if (class_exists(ThemeBuilder::class)) {
+            $layout = ThemeBuilder::expandGlobalSections(
+                $layout,
+                static fn (int $globalId): ?array => ThemeBuilder::loadGlobalSection($globalId)
+            );
+        }
+
         $sections = is_array($layout['sections'] ?? null) ? $layout['sections'] : [];
         if ($sections === []) {
             return '<div class="agy-empty-canvas"><p>This page has no sections yet. Open <strong>AGY Builder</strong> to start designing.</p></div>';
@@ -55,11 +62,16 @@ final class Renderer
         }
         $gridCols = $colTemplate !== [] ? implode(' ', $colTemplate) : '1fr';
 
+        $globalAttr = !empty($section['globalId'])
+            ? sprintf(' data-agy-global-section="%d"', (int) $section['globalId'])
+            : '';
+
         $out  = sprintf(
-            '<section%s class="agy-section agy-bg-%s" data-agy-section="%s" style="--agy-sec-pad:%s;--agy-sec-max:%s;">',
+            '<section%s class="agy-section agy-bg-%s" data-agy-section="%s"%s style="--agy-sec-pad:%s;--agy-sec-max:%s;">',
             $idAttr,
             esc_attr($bg),
             $id,
+            $globalAttr,
             $padding,
             $maxWidth
         );
@@ -128,6 +140,8 @@ final class Renderer
             'video-embed'    => self::widgetVideoEmbed($s),
             'contact-form'   => self::widgetContactForm($s, $id),
             'tabs'           => self::widgetTabs($s, $id),
+            'site-logo'      => self::widgetSiteLogo($s),
+            'nav-menu'       => self::widgetNavMenu($s),
             default          => self::widgetText($s),
         };
 
@@ -537,5 +551,83 @@ final class Renderer
         $out .= '</div>';
 
         return $out;
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetSiteLogo(array $s): string
+    {
+        $align     = in_array((string) ($s['align'] ?? 'left'), ['left', 'center', 'right'], true) ? (string) $s['align'] : 'left';
+        $maxHeight = max(20, min(140, (int) ($s['maxHeight'] ?? 36)));
+        $imageUrl  = trim((string) ($s['imageUrl'] ?? ''));
+        $homeUrl   = function_exists('home_url') ? (string) \home_url('/') : '/';
+        $siteName  = trim((string) ($s['text'] ?? ''));
+        if ($siteName === '') {
+            $siteName = function_exists('get_bloginfo') ? (string) \get_bloginfo('name') : 'WordPress AGY';
+        }
+
+        $escUrl  = static fn (string $u): string => function_exists('esc_url') ? \esc_url($u) : htmlspecialchars($u, ENT_QUOTES, 'UTF-8');
+        $escAttr = static fn (string $v): string => function_exists('esc_attr') ? \esc_attr($v) : htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+        $escHtml = static fn (string $v): string => function_exists('esc_html') ? \esc_html($v) : htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+
+        if ($imageUrl !== '') {
+            $inner = sprintf(
+                '<img src="%s" alt="%s" class="agy-site-logo-img" style="max-height:%dpx;width:auto;" />',
+                $escUrl($imageUrl),
+                $escAttr($siteName),
+                $maxHeight
+            );
+        } else {
+            $inner = sprintf(
+                '<span class="agy-brand-dot" aria-hidden="true">✦</span><span>%s</span>',
+                $escHtml($siteName)
+            );
+        }
+
+        return sprintf(
+            '<div class="agy-site-logo agy-align-%s"><a class="agy-brand" href="%s">%s</a></div>',
+            $escAttr($align),
+            $escUrl($homeUrl),
+            $inner
+        );
+    }
+
+    /** @param array<string, mixed> $s */
+    private static function widgetNavMenu(array $s): string
+    {
+        $location = in_array((string) ($s['location'] ?? 'primary'), ['primary', 'footer'], true) ? (string) $s['location'] : 'primary';
+        $layout   = ($s['layout'] ?? 'horizontal') === 'vertical' ? 'vertical' : 'horizontal';
+        $align    = in_array((string) ($s['align'] ?? 'left'), ['left', 'center', 'right'], true) ? (string) $s['align'] : 'left';
+        $escAttr  = static fn (string $v): string => function_exists('esc_attr') ? \esc_attr($v) : htmlspecialchars($v, ENT_QUOTES, 'UTF-8');
+        $escUrl   = static fn (string $u): string => function_exists('esc_url') ? \esc_url($u) : htmlspecialchars($u, ENT_QUOTES, 'UTF-8');
+
+        $menuHtml = '';
+        if (function_exists('has_nav_menu') && function_exists('wp_nav_menu') && \has_nav_menu($location)) {
+            $menuHtml = (string) \wp_nav_menu([
+                'theme_location' => $location,
+                'container'      => false,
+                'menu_class'     => 'agy-tb-nav-list',
+                'depth'          => $layout === 'vertical' ? 1 : 2,
+                'echo'           => false,
+                'fallback_cb'    => false,
+            ]);
+        }
+
+        if ($menuHtml === '') {
+            $home = function_exists('home_url') ? (string) \home_url('/') : '/';
+            $menuHtml = sprintf(
+                '<ul class="agy-tb-nav-list"><li><a href="%s">Home</a></li><li><a href="%sabout/">About</a></li><li><a href="%scontact/">Contact</a></li></ul>',
+                $escUrl($home),
+                $escUrl($home),
+                $escUrl($home)
+            );
+        }
+
+        return sprintf(
+            '<nav class="agy-tb-nav agy-tb-nav-%s agy-align-%s" aria-label="%s">%s</nav>',
+            $escAttr($layout),
+            $escAttr($align),
+            $escAttr(ucfirst($location) . ' Navigation'),
+            $menuHtml
+        );
     }
 }

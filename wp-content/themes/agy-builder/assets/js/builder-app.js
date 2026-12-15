@@ -26,12 +26,15 @@
     { type: 'video-embed', label: 'Video Embed', icon: '▶', defaults: { url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: 'Product Walkthrough' } },
     { type: 'contact-form', label: 'Contact Form', icon: '✉', defaults: { title: 'Send us a message', submitLabel: 'Send Message' } },
     { type: 'tabs', label: 'Tabs Panel', icon: '🗂', defaults: { items: [{ label: 'Overview', content: 'Fast server-rendered HTML with zero runtime bloat.' }, { label: 'Security', content: 'Ed25519 package signing and plugin capability sandboxing.' }, { label: 'AI & GEO', content: 'Native MCP bridge, OpenAPI 3.1, and /llms.txt.' }] } },
+    { type: 'site-logo', label: 'Site Logo', icon: '🏷', defaults: { imageUrl: '', text: '', maxHeight: 36, align: 'left' } },
+    { type: 'nav-menu', label: 'Nav Menu', icon: '☰', defaults: { location: 'primary', layout: 'horizontal', align: 'center' } },
   ];
 
   const state = {
     layout: structuredClone(boot.layout || { version: 1, sections: [] }),
     globals: structuredClone(boot.globals || {}),
     templates: structuredClone(boot.templates || []),
+    themeParts: structuredClone(boot.themeParts || []),
     activeTab: 'widgets', // widgets | inspector | navigator
     inspectorSubTab: 'content', // content | style
     viewport: 'desktop',  // desktop | tablet | mobile
@@ -219,6 +222,10 @@
         return `<div class="agy-contact-form"><h3>${escapeHtml(s.title || 'Contact Form')}</h3><div class="agy-form-row"><label>Name<input disabled placeholder="Your name" /></label><label>Email<input disabled placeholder="you@example.com" /></label></div><label>Message<textarea disabled rows="2" placeholder="How can we help?"></textarea></label><button type="button" class="agy-btn agy-btn-solid" disabled>${escapeHtml(s.submitLabel || 'Send Message')}</button></div>`;
       case 'tabs':
         return `<div class="agy-tabs-widget"><div class="agy-tabs-list">${(s.items || []).map((it, i) => `<button type="button" class="agy-tabs-trigger${i === 0 ? ' is-active' : ''}">${escapeHtml(it.label)}</button>`).join('')}</div><div class="agy-tabs-panel"><p>${escapeHtml((s.items?.[0]?.content) || '')}</p></div></div>`;
+      case 'site-logo':
+        return `<div class="agy-site-logo agy-align-${escapeHtml(s.align || 'left')}"><span class="agy-brand">${s.imageUrl ? `<img src="${escapeHtml(s.imageUrl)}" alt="Logo" class="agy-site-logo-img" style="max-height:${Number(s.maxHeight || 36)}px;" />` : `<span class="agy-brand-dot">✦</span><span>${escapeHtml(s.text || boot.postTitle || 'Site Logo')}</span>`}</span></div>`;
+      case 'nav-menu':
+        return `<nav class="agy-tb-nav agy-tb-nav-${escapeHtml(s.layout || 'horizontal')} agy-align-${escapeHtml(s.align || 'center')}"><ul class="agy-tb-nav-list"><li><a href="#" onclick="return false">Home</a></li><li><a href="#" onclick="return false">About</a></li><li><a href="#" onclick="return false">Services</a></li><li><a href="#" onclick="return false">Contact</a></li></ul></nav>`;
       default:
         return `<div class="agy-text"><p>Widget: ${escapeHtml(w.type)}</p></div>`;
     }
@@ -306,6 +313,7 @@
     </main>
     <dialog class="agy-modal" id="agy-templates-modal" closedby="any" aria-labelledby="agy-tpl-title"></dialog>
     <dialog class="agy-modal" id="agy-globals-modal" closedby="any" aria-labelledby="agy-glb-title"></dialog>
+    <dialog class="agy-modal" id="agy-themebuilder-modal" closedby="any" aria-labelledby="agy-tb-title"></dialog>
   `;
 
   const topbarEl = shell.querySelector('#agy-topbar');
@@ -314,15 +322,19 @@
   const stageEl = shell.querySelector('#agy-canvas-stage');
   const tplModal = shell.querySelector('#agy-templates-modal');
   const glbModal = shell.querySelector('#agy-globals-modal');
+  const tbModal = shell.querySelector('#agy-themebuilder-modal');
 
   attachLightDismissFallback(tplModal);
   attachLightDismissFallback(glbModal);
+  attachLightDismissFallback(tbModal);
 
   function renderTopbar() {
+    const partBadge = boot.partType ? `<span class="agy-tpl-badge">${escapeHtml(boot.partType)}</span>` : '';
     topbarEl.innerHTML = `
       <div class="agy-topbar-group">
-        <span class="agy-topbar-brand"><span>✦</span> AGY Builder</span>
+        <span class="agy-topbar-brand"><span>✦</span> AGY Builder ${partBadge}</span>
         <button class="agy-tool-btn" data-action="templates">Templates</button>
+        <button class="agy-tool-btn" data-action="themebuilder">Theme Builder</button>
         <button class="agy-tool-btn" data-action="globals">Theme Styles</button>
       </div>
       <div class="agy-topbar-group">
@@ -349,7 +361,8 @@
     topbarEl.querySelector('[data-action="undo"]')?.addEventListener('click', undo);
     topbarEl.querySelector('[data-action="redo"]')?.addEventListener('click', redo);
     topbarEl.querySelector('[data-action="save"]')?.addEventListener('click', saveLayout);
-    topbarEl.querySelector('[data-action="templates"]')?.addEventListener('click', openTemplatesModal);
+    topbarEl.querySelector('[data-action="templates"]')?.addEventListener('click', () => openTemplatesModal('All'));
+    topbarEl.querySelector('[data-action="themebuilder"]')?.addEventListener('click', () => openThemeBuilderModal('header'));
     topbarEl.querySelector('[data-action="globals"]')?.addEventListener('click', openGlobalsModal);
   }
 
@@ -440,7 +453,21 @@
 
     if (node.kind === 'section') {
       const s = node.section.settings;
+      const isGlobal = Number(node.section.globalId || 0) > 0;
+      const globalPart = isGlobal ? state.themeParts.find((p) => Number(p.id) === Number(node.section.globalId)) : null;
+      const globalBanner = isGlobal
+        ? `<div class="agy-global-banner">
+             <strong>🌐 Synced Global Section</strong>
+             <p>This section is linked to <em>${escapeHtml(node.section.globalTitle || globalPart?.title || '#' + node.section.globalId)}</em>. Edit the global source to update every page using it.</p>
+             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+               ${globalPart?.edit_url ? `<a class="agy-tool-btn is-active" href="${escapeHtml(globalPart.edit_url)}">✦ Edit Global Source</a>` : ''}
+               <button class="agy-tool-btn" data-sec-act="unlink-global">Unlink (Local Copy)</button>
+             </div>
+           </div>`
+        : '';
+
       sidebarBodyEl.innerHTML = `
+        ${globalBanner}
         <div class="agy-field"><label>Section Label</label><input data-sec-prop="label" value="${escapeHtml(node.section.label || '')}" /></div>
         <div class="agy-field"><label>Background</label>
           <select data-sec-setting="bg">
@@ -450,6 +477,7 @@
         <div class="agy-field"><label>Padding</label><input data-sec-setting="padding" value="${escapeHtml(s.padding || '64px 24px')}" /></div>
         <div class="agy-field"><label>Max Width</label><input data-sec-setting="maxWidth" value="${escapeHtml(s.maxWidth || '1140px')}" /></div>
         <div class="agy-inspector-actions">
+          ${!isGlobal && boot.partType !== 'section' ? '<button class="agy-tool-btn is-active" data-sec-act="save-global">🌐 Save as Global</button>' : ''}
           <button class="agy-tool-btn" data-sec-act="duplicate">Duplicate</button>
           <button class="agy-tool-btn is-danger" data-sec-act="delete">Delete Section</button>
         </div>
@@ -463,6 +491,40 @@
           node.section.settings[el.dataset.secSetting] = e.target.value;
           renderCanvas();
         });
+      });
+      sidebarBodyEl.querySelector('[data-sec-act="save-global"]')?.addEventListener('click', async () => {
+        const title = node.section.label || 'Global Section';
+        try {
+          const res = await fetch(`${boot.restUrl}/global-sections`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': boot.nonce },
+            body: JSON.stringify({ title, section: node.section }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+          pushHistory();
+          node.section.globalId = data.globalId;
+          node.section.globalTitle = data.title;
+          state.themeParts.unshift({
+            id: data.globalId,
+            title: data.title,
+            part_type: 'section',
+            display_rules: { location: 'entire_site', include_ids: [], exclude_ids: [] },
+            edit_url: data.edit_url,
+            layout: { version: 1, sections: [structuredClone(node.section)] },
+          });
+          renderAll();
+          toast(`Saved "${data.title}" as a Global Section!`);
+        } catch (err) {
+          toast(`Save global section failed: ${err.message}`);
+        }
+      });
+      sidebarBodyEl.querySelector('[data-sec-act="unlink-global"]')?.addEventListener('click', () => {
+        pushHistory();
+        delete node.section.globalId;
+        delete node.section.globalTitle;
+        renderAll();
+        toast('Unlinked into a local section copy');
       });
       sidebarBodyEl.querySelector('[data-sec-act="duplicate"]').addEventListener('click', () => {
         pushHistory();
@@ -629,10 +691,13 @@
           })
           .join('');
 
+        const isGlobalSec = Number(sec.globalId || 0) > 0;
+        const globalCls = isGlobalSec ? 'is-global-section' : '';
+        const globalBadge = isGlobalSec ? '🌐 ' : '';
         return `
-          <section class="agy-section agy-bg-${escapeHtml(sec.settings?.bg || 'surface')} ${isSel ? 'is-selected' : ''}" data-sec-box="${sec.id}" style="--agy-sec-pad:${escapeHtml(sec.settings?.padding || '64px 24px')};--agy-sec-max:${escapeHtml(sec.settings?.maxWidth || '1140px')};">
+          <section class="agy-section agy-bg-${escapeHtml(sec.settings?.bg || 'surface')} ${isSel ? 'is-selected' : ''} ${globalCls}" data-sec-box="${sec.id}" style="--agy-sec-pad:${escapeHtml(sec.settings?.padding || '64px 24px')};--agy-sec-max:${escapeHtml(sec.settings?.maxWidth || '1140px')};">
             <div class="agy-section-bar">
-              <span>${escapeHtml(sec.label || 'Section')}</span>
+              <span>${globalBadge}${escapeHtml(sec.label || 'Section')}</span>
               <button data-sec-move="${sIdx}:-1" title="Move Up">↑</button>
               <button data-sec-move="${sIdx}:1" title="Move Down">↓</button>
               <button data-sec-edit="${sec.id}" title="Edit Section">⚙</button>
@@ -842,6 +907,151 @@
       glbModal.close();
     });
     glbModal.showModal();
+  }
+
+  function openThemeBuilderModal(activeTab = 'header') {
+    const partTabs = [
+      { id: 'header', label: 'Headers' },
+      { id: 'footer', label: 'Footers' },
+      { id: 'section', label: 'Global Sections' },
+    ];
+    const items = state.themeParts.filter((p) => p.part_type === activeTab);
+    const ruleLabel = (r) => {
+      const loc = r?.location || 'entire_site';
+      const map = {
+        entire_site: 'Entire Site',
+        front_page: 'Front Page',
+        all_pages: 'All Pages',
+        all_posts: 'All Posts',
+        specific_ids: `IDs: ${(r?.include_ids || []).join(', ') || 'none'}`,
+      };
+      return map[loc] || loc;
+    };
+
+    tbModal.innerHTML = `
+      <div class="agy-modal-header">
+        <h2 id="agy-tb-title">Theme Builder &amp; Global Sections</h2>
+        <button class="agy-tool-btn" id="agy-tb-close">✕ Close</button>
+      </div>
+      <div class="agy-tpl-filters" role="tablist">
+        ${partTabs.map((t) => `<button type="button" class="agy-tool-btn ${t.id === activeTab ? 'is-active' : ''}" data-tb-tab="${t.id}">${t.label}</button>`).join('')}
+      </div>
+      <div class="agy-tb-create-box">
+        <div class="agy-sidebar-caption">Create New ${activeTab === 'header' ? 'Header' : activeTab === 'footer' ? 'Footer' : 'Global Section'}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="agy-field"><label>Template Title</label><input id="tb-new-title" placeholder="e.g. Main Site ${activeTab === 'header' ? 'Header' : activeTab === 'footer' ? 'Footer' : 'CTA Section'}" /></div>
+          ${activeTab !== 'section' ? `
+          <div class="agy-field"><label>Display Location</label>
+            <select id="tb-new-loc">
+              <option value="entire_site">Entire Site</option>
+              <option value="front_page">Front Page Only</option>
+              <option value="all_pages">All Pages</option>
+              <option value="all_posts">All Blog Posts</option>
+              <option value="specific_ids">Specific Post/Page IDs</option>
+            </select>
+          </div>
+          <div class="agy-field"><label>Include IDs (comma-separated)</label><input id="tb-new-inc" placeholder="e.g. 2, 14" /></div>
+          <div class="agy-field"><label>Exclude IDs (comma-separated)</label><input id="tb-new-exc" placeholder="e.g. 99" /></div>
+          ` : ''}
+          ${activeTab === 'header' ? `
+          <div style="grid-column:1 / -1;display:flex;gap:16px;align-items:center;font-size:0.84rem;">
+            <label style="display:inline-flex;gap:6px;align-items:center;"><input type="checkbox" id="tb-hdr-sticky" checked /> Sticky Header</label>
+            <label style="display:inline-flex;gap:6px;align-items:center;"><input type="checkbox" id="tb-hdr-trans" /> Transparent Overlay</label>
+          </div>
+          ` : ''}
+        </div>
+        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+          <button class="agy-tool-btn is-primary" id="tb-create-btn">+ Create &amp; Add Preset</button>
+        </div>
+      </div>
+      <div class="agy-template-grid" style="margin-top:16px;">
+        ${items.length ? items.map((p) => `
+          <div class="agy-template-card">
+            <span class="agy-tpl-badge">${activeTab === 'section' ? '🌐 Global Section' : escapeHtml(ruleLabel(p.display_rules))}</span>
+            <h3>${escapeHtml(p.title)}</h3>
+            <p>${p.part_type === 'header' ? `Sticky: ${p.header_options?.sticky ? 'Yes' : 'No'} • Transparent: ${p.header_options?.transparent ? 'Yes' : 'No'}` : p.part_type === 'footer' ? 'Replaces site footer on matching pages.' : 'Synced across every page where inserted.'}</p>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              <a class="agy-tool-btn is-active" href="${escapeHtml(p.edit_url || '#')}">✦ Edit Visually</a>
+              ${p.part_type === 'section' ? `<button class="agy-tool-btn is-primary" data-insert-global="${p.id}">+ Insert</button>` : ''}
+              <button class="agy-tool-btn is-danger" data-del-part="${p.id}">Delete</button>
+            </div>
+          </div>
+        `).join('') : `<p class="agy-empty-hint" style="grid-column:1 / -1;">No ${activeTab} templates yet. Create one above using the built-in starter preset.</p>`}
+      </div>
+    `;
+
+    tbModal.querySelector('#agy-tb-close').addEventListener('click', () => tbModal.close());
+    tbModal.querySelectorAll('[data-tb-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => openThemeBuilderModal(btn.dataset.tbTab));
+    });
+
+    tbModal.querySelector('#tb-create-btn').addEventListener('click', async () => {
+      const title = tbModal.querySelector('#tb-new-title').value.trim() || `Custom ${activeTab}`;
+      const payload = {
+        title,
+        part_type: activeTab,
+        display_rules: {
+          location: tbModal.querySelector('#tb-new-loc')?.value || 'entire_site',
+          include_ids: tbModal.querySelector('#tb-new-inc')?.value || '',
+          exclude_ids: tbModal.querySelector('#tb-new-exc')?.value || '',
+        },
+        header_options: activeTab === 'header' ? {
+          sticky: Boolean(tbModal.querySelector('#tb-hdr-sticky')?.checked),
+          transparent: Boolean(tbModal.querySelector('#tb-hdr-trans')?.checked),
+        } : undefined,
+      };
+      try {
+        const res = await fetch(`${boot.restUrl}/theme-parts`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-WP-Nonce': boot.nonce },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+        if (data.part) state.themeParts.unshift(data.part);
+        toast(`Created "${title}"`);
+        openThemeBuilderModal(activeTab);
+      } catch (err) {
+        toast(`Create failed: ${err.message}`);
+      }
+    });
+
+    tbModal.querySelectorAll('[data-insert-global]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const part = state.themeParts.find((p) => Number(p.id) === Number(btn.dataset.insertGlobal));
+        if (!part || !part.layout?.sections?.[0]) return;
+        pushHistory();
+        const cloned = structuredClone(part.layout.sections[0]);
+        cloned.id = uid('sec');
+        cloned.globalId = Number(part.id);
+        cloned.globalTitle = part.title;
+        state.layout.sections.push(cloned);
+        state.selected = { kind: 'section', sectionId: cloned.id };
+        tbModal.close();
+        renderAll();
+        toast(`Inserted Global Section "${part.title}"`);
+      });
+    });
+
+    tbModal.querySelectorAll('[data-del-part]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const id = Number(btn.dataset.delPart);
+        try {
+          const res = await fetch(`${boot.restUrl}/theme-parts/${id}`, {
+            method: 'DELETE',
+            headers: { 'X-WP-Nonce': boot.nonce },
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          state.themeParts = state.themeParts.filter((p) => Number(p.id) !== id);
+          toast('Deleted theme part');
+          openThemeBuilderModal(activeTab);
+        } catch (err) {
+          toast(`Delete failed: ${err.message}`);
+        }
+      });
+    });
+
+    if (!tbModal.open) tbModal.showModal();
   }
 
   // Keyboard shortcuts (Ctrl+Z / Ctrl+Y / Ctrl+S)

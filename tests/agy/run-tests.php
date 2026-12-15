@@ -662,5 +662,66 @@ test('AGY Builder Page Templates: 5 WP PHP page templates + 8 starter builder te
     }
 });
 
+test('AGY Theme Builder: display rules, priority resolution, global section sync & header/footer widgets', static function (): void {
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/inc/ThemeBuilder.php';
+    require_once __DIR__ . '/../../wp-content/themes/agy-builder/inc/Renderer.php';
+
+    // 1. Display rules + exclude_ids
+    assertTrue(\AgyBuilder\ThemeBuilder::matchesDisplayRules(['location' => 'entire_site'], ['post_id' => 5, 'post_type' => 'page']));
+    assertTrue(!\AgyBuilder\ThemeBuilder::matchesDisplayRules(['location' => 'entire_site', 'exclude_ids' => [5]], ['post_id' => 5, 'post_type' => 'page']));
+    assertTrue(\AgyBuilder\ThemeBuilder::matchesDisplayRules(['location' => 'front_page'], ['post_id' => 2, 'is_front_page' => true]));
+    assertTrue(!\AgyBuilder\ThemeBuilder::matchesDisplayRules(['location' => 'front_page'], ['post_id' => 9, 'is_front_page' => false]));
+    assertTrue(\AgyBuilder\ThemeBuilder::matchesDisplayRules(['location' => 'all_posts'], ['post_id' => 11, 'post_type' => 'post']));
+    assertTrue(\AgyBuilder\ThemeBuilder::matchesDisplayRules(['location' => 'specific_ids', 'include_ids' => '14, 27'], ['post_id' => 27, 'post_type' => 'page']));
+
+    // 2. Priority resolution: specific_ids > front_page > entire_site
+    $candidates = [
+        ['id' => 101, 'part_type' => 'header', 'display_rules' => ['location' => 'entire_site'], 'layout' => []],
+        ['id' => 102, 'part_type' => 'header', 'display_rules' => ['location' => 'front_page'], 'layout' => []],
+        ['id' => 103, 'part_type' => 'header', 'display_rules' => ['location' => 'specific_ids', 'include_ids' => [42]], 'layout' => []],
+    ];
+    $forHome = \AgyBuilder\ThemeBuilder::resolveActivePart('header', $candidates, ['post_id' => 2, 'is_front_page' => true]);
+    assertSame(102, $forHome['id'] ?? null, 'Front page header should beat entire_site');
+
+    $forLanding = \AgyBuilder\ThemeBuilder::resolveActivePart('header', $candidates, ['post_id' => 42, 'is_front_page' => true]);
+    assertSame(103, $forLanding['id'] ?? null, 'Specific ID header should beat front_page');
+
+    // 3. Global Section expansion
+    $pageLayout = [
+        'version'  => 1,
+        'sections' => [
+            ['id' => 'local_1', 'globalId' => 77, 'globalTitle' => 'Global CTA', 'columns' => []],
+        ],
+    ];
+    $expanded = \AgyBuilder\ThemeBuilder::expandGlobalSections($pageLayout, static function (int $id): ?array {
+        if ($id !== 77) {
+            return null;
+        }
+        return \AgyBuilder\ThemeBuilder::defaultPresetLayout('section')['sections'][0];
+    });
+    assertSame(77, $expanded['sections'][0]['globalId'] ?? null);
+    assertSame('cta-banner', $expanded['sections'][0]['columns'][0]['widgets'][0]['type'] ?? null);
+
+    // 4. Header & Footer preset layouts + site-logo / nav-menu rendering
+    $hdrPreset = \AgyBuilder\ThemeBuilder::defaultPresetLayout('header');
+    $ftrPreset = \AgyBuilder\ThemeBuilder::defaultPresetLayout('footer');
+    assertSame(3, count($hdrPreset['sections'][0]['columns']));
+    assertSame(4, count($ftrPreset['sections'][0]['columns']));
+
+    // Standalone escape shims for unit-test rendering outside WordPress
+    if (!function_exists('esc_attr')) {
+        function esc_attr(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+    }
+    if (!function_exists('esc_html')) {
+        function esc_html(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+    }
+    if (!function_exists('esc_url')) {
+        function esc_url(string $v): string { return htmlspecialchars($v, ENT_QUOTES, 'UTF-8'); }
+    }
+    $hdrHtml = \AgyBuilder\Renderer::renderLayout($hdrPreset);
+    assertTrue(str_contains($hdrHtml, 'agy-site-logo'), 'Header preset must render site-logo widget');
+    assertTrue(str_contains($hdrHtml, 'agy-tb-nav'), 'Header preset must render nav-menu widget');
+});
+
 echo "\nSummary: {$passed} passed, {$failed} failed.\n";
 exit($failed > 0 ? 1 : 0);
